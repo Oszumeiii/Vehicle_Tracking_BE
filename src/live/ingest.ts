@@ -281,6 +281,8 @@ export async function ingestTrack(
         duplicate_of_job_id: duplicate,
         sighting_id: sighting,
         capture_clock: record.capture_clock ?? 'received',
+        // Seconds into the stream or replayed video: a replay camera shows this, not a clock.
+        start_seconds: appearance.start_seconds ?? null,
         detection_ids: detectionIds,
       });
       // An alert event per entry and recipient (owner_id: who may see it on the event stream).

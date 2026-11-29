@@ -203,6 +203,11 @@ test('ingested tracks record a track event and alerts for matching watchlists of
   assert.equal(track.text, 'QRS1234');
   assert.equal(track.confidence_status, 'readable');
   assert.equal(track.detection_ids.length, 5);
+  const stored = await fixture.database.query(
+    'SELECT start_seconds FROM plate_appearances WHERE job_id=$1',
+    [jobId],
+  );
+  assert.equal(track.start_seconds, stored.rows[0].start_seconds);
   await api
     .get(`/api/v2/detections/${track.detection_ids[0]}/artifacts/crop`)
     .set(as('owner'))
