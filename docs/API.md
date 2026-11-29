@@ -175,7 +175,7 @@ Không có con trỏ thì stream bắt đầu từ thời điểm kết nối.
 
 Các loại sự kiện:
 - **Sự kiện bền vững** (có `id:`): `status`, `error`, `track_rejected`, `track`, `alert`. `data` có dạng `{live_session_id, stream_source_id, created_at, payload}`.
-  - `track`: payload gồm `job_id`, `result_id`, `track`, `text`, `confidence_status`, `confidence`, `captured_from/to`, `duplicate_of_job_id` và `detection_ids` (5 id; crop tải ở `/detections/{id}/artifacts/crop`).
+  - `track`: payload gồm `job_id`, `result_id`, `track`, `text`, `confidence_status`, `confidence`, `captured_from/to`, `start_seconds` (giây kể từ đầu luồng hoặc đầu video phát lại; camera phát lại video hiển thị vị trí này), `duplicate_of_job_id` và `detection_ids` (5 id; crop tải ở `/detections/{id}/artifacts/crop`).
   - `alert`: biển đọc được khớp watchlist: giống hệt sau khi gộp ký tự dễ nhầm và luật Mercosul (như `match=fuzzy`), hoặc lệch 1 ký tự khi biển dài ít nhất 5 ký tự; hoặc model cân nhắc biển theo dõi như một cách đọc khác với xác suất từ `PLATE_ALERT_ALTERNATIVE_MIN` (mặc định 0,3; đặt `1` để tắt). Payload gồm `watch_plate`, `plate`, `distance`, `match_reason`, `match_probability` (như trang tìm kiếm), `priority`, `reason`, `note`, `shared`, `job_id`, `result_id`, `stream_source_id`, `confidence_status`, `captured_from`, `owner_id` (người nhận) và `watchlist_owner_id` (người đặt mục). Mỗi người nhận một sự kiện riêng và chỉ người đó thấy, kể cả khi người đó là admin.
 - **`session`** (không có id): dạng `GET /live-sessions/{id}`, gửi khi kết nối (các phiên đang hoạt động, hoặc phiên được lọc) và mỗi khi phiên đổi trạng thái hoặc stats.
 - **`end`**: stream lọc theo `live_session_id` gửi `end` rồi đóng sau trạng thái kết thúc của phiên.
