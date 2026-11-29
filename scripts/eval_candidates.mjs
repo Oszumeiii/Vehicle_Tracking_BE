@@ -13,8 +13,8 @@
 //                    the plate or its Mercosul twin.
 // "Wrong per search" counts tracks of another plate a search also returns. Prints a JSON
 // report; --confusions prints the substitution pairs of same-length misreads instead;
-// --similar scores match=similar (look-alike spellings, src/results/lookalikes.ts) at 1-3
-// changed characters.
+// --similar scores match=similar (the plate's spellings with one character the models confuse
+// most, src/results/lookalikes.ts).
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { fuzzyEdits, plateSkeleton } from '../dist/src/results/plate-match.js';
@@ -79,25 +79,29 @@ if (values.confusions) {
 }
 
 if (values.similar) {
-  // A search for each track's truth finds the reads among its look-alike spellings.
+  // A search for each track's truth finds the reads among its spellings (the plate, its other
+  // format, and one character replaced by the one the models confuse most).
   const share = (count) => Math.round((count / rows.length) * 1000) / 10;
-  const report = [];
-  for (const changes of [1, 2, 3]) {
-    let found = 0;
-    let wrong = 0;
-    for (const { truth, read } of rows) {
-      const spellings = similarSpellings(truth, changes);
-      if (spellings.has(read)) found++;
-      for (const other of rows) if (other.truth !== truth && spellings.has(other.read)) wrong++;
-    }
-    report.push({
-      max_changes: changes,
-      found_percent: share(found),
-      wrong_per_search: Math.round((wrong / rows.length) * 1000) / 1000,
-    });
+  let found = 0;
+  let wrong = 0;
+  for (const { truth, read } of rows) {
+    const spellings = similarSpellings(truth);
+    if (spellings.has(read)) found++;
+    for (const other of rows) if (other.truth !== truth && spellings.has(other.read)) wrong++;
   }
   const exact = rows.filter((row) => row.read === row.truth).length;
-  console.log(JSON.stringify({ tracks: rows.length, exact_percent: share(exact), similar: report }, null, 1));
+  console.log(
+    JSON.stringify(
+      {
+        tracks: rows.length,
+        exact_percent: share(exact),
+        similar_percent: share(found),
+        wrong_per_search: Math.round((wrong / rows.length) * 1000) / 1000,
+      },
+      null,
+      1,
+    ),
+  );
   process.exit(0);
 }
 

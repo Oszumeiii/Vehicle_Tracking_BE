@@ -133,7 +133,7 @@ export class ResultsController {
     required: false,
     enum: ['exact', 'contains', 'fuzzy', 'similar'],
     description:
-      'Plate matching; exact by default. `fuzzy` folds look-alike characters (O/D/Q=0, I/L=1, Z=2, S=5, B=8, G=6) and allows 1 edit from 5 characters, 2 from 8; it also finds unreviewed reads for which the model weighed the plate as an alternative reading. Most likely first (match_score), with match_reason, match_probability and match_distance. `similar` (from 5 characters): the plate and every spelling with up to 2 characters read as a look-alike (I/1, B/8, 6/8, H/M...: GET /plates/{plate}/similar lists the pairs); fewest changes first, with match_distance (characters changed) and match_changes.',
+      'Plate matching; exact by default. `fuzzy` folds look-alike characters (O/D/Q=0, I/L=1, Z=2, S=5, B=8, G=6) and allows 1 edit from 5 characters, 2 from 8; it also finds unreviewed reads for which the model weighed the plate as an alternative reading. Most likely first (match_score), with match_reason, match_probability and match_distance. `similar` (from 5 characters): the plate and every reading with one character replaced by the one the OCR models confuse most (6/8, I/T, H/M...: GET /plates/{plate}/similar lists the 15 pairs); the plate first, with match_distance (0 or 1) and match_changes.',
   })
   @ApiQuery({ name: 'origin', required: false, enum: ['upload', 'live'] })
   @ApiQuery({

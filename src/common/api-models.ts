@@ -581,12 +581,17 @@ export class LookalikeChangeResponse {
   @ApiProperty({ description: 'The character of the searched plate.' }) from!: string;
   @ApiProperty({ description: 'What the read has there instead.' }) to!: string;
   @ApiProperty({
-    type: [String],
-    enum: ['shape', 'ocr', 'mercosul'],
+    type: 'integer',
+    nullable: true,
     description:
-      'shape: the characters look alike; ocr: the OCR models confused them on ICPR; mercosul: the other Brazilian format of the same plate (not counted as a change).',
+      'Rank of the pair among the characters the OCR models confuse most (1 = most); null when it is not one.',
   })
-  kinds!: string[];
+  rank!: number | null;
+  @ApiProperty({
+    description:
+      'The other Brazilian format of the same plate (ABC1234 = ABC1C34): not a misread, not counted as a change.',
+  })
+  mercosul!: boolean;
 }
 
 export class CandidateResponse {

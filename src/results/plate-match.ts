@@ -9,8 +9,8 @@ export { plateMercosul, plateTwins };
 
 /**
  * exact; contains (a fragment); fuzzy (look-alikes folded plus one edit, ranked by the
- * model's alternatives); similar (the plate and its spellings with up to 2 look-alike
- * characters, see lookalikes.ts).
+ * model's alternatives); similar (the plate and its readings with one character the OCR
+ * models confuse most, see lookalikes.ts).
  */
 export const plateMatch = z.enum(['exact', 'contains', 'fuzzy', 'similar']);
 export type PlateMatch = z.infer<typeof plateMatch>;
@@ -186,10 +186,10 @@ export function plateClause(
 }
 
 /**
- * match=similar: the plate and every spelling with up to DEFAULT_CHANGES look-alike
- * characters (similarSpellings), looked up in the plate index. `distance` is the SQL of how
- * many characters a read changes (0 for the plate and its other Brazilian format), from the
- * spelling's place in the bound list, which is ordered by changes; `changes` maps each
+ * match=similar: the plate and every reading with one character the OCR models confuse most
+ * (similarSpellings), looked up in the plate index. `distance` is the SQL of how many
+ * characters a read changes (0 for the plate and its other Brazilian format, else 1), from
+ * the spelling's place in the bound list, which is ordered by changes; `changes` maps each
  * spelling to them, for the rows (withSimilarChanges).
  */
 function similarClause(plate: string, values: unknown[], column: string) {
