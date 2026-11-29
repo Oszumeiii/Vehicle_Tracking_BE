@@ -741,6 +741,8 @@ node scripts/eval_candidates.mjs --confusions data/evaluation/icpr/validation/re
 
 ## Tìm theo ký tự dễ nhầm (27/11/2026)
 
+> Bảng 59 cặp và tầng "lệch 2 ký tự" ở mục này đã được thay bằng bảng 15 cặp ở mục "Bảng 15 cặp ký tự dễ nhầm" (29/11/2026) bên dưới.
+
 - **Câu hỏi:** người dùng thấy biển `ABC3I34` trên Camera live, kiểm tra là đúng rồi tìm biển đó. Hệ thống có hiện thêm các lần đọc của cùng xe nhưng bị đọc khác ở ký tự dễ nhầm (`ABC3134`, `A8C3I34`…) không?
 - **Cách làm** (`src/results/lookalikes.ts`):
   - Bảng 59 cặp ký tự dễ nhầm, gồm:
@@ -780,3 +782,62 @@ node scripts/eval_candidates.mjs --confusions data/evaluation/icpr/validation/re
   | `LSZ2E29` | `LSZ7E29` | 2↔7 |
   | `PZU2114` | `PZU2174` | 1↔7 |
   | `TQE2J36` | `TQE2J16` | 3↔1 |
+
+
+## Bảng 15 cặp ký tự dễ nhầm và "Có thể đọc thành" (29/11/2026)
+
+- **Yêu cầu, người dùng làm rõ:**
+  - Từ biển vừa nhận diện, liệt kê thêm vài cách đọc khác có được khi thay ký tự model hay nhầm, kể cả khi dữ liệu chưa có lượt đọc nào như thế.
+  - Chỉ trong camera hoặc video đang xem: các video cắt từ những lúc khác nhau, nên không có cách nào biết biển gần giống ở video khác có phải cùng xe không.
+  - Chỉ dùng các cặp model hay nhầm nhất.
+- **Cách chọn cặp** (`node scripts/eval_lookalikes.mjs`):
+  - **ICPR:** đếm ký tự bị thay trong các lần đọc sai cùng độ dài của SE-ResNet34-C và SVTRv2 trên 1000 track validation (682 lần thay, có đáp án).
+  - **Camera Balneário Camboriú:** cùng một xe trong cùng đoạn video bị hai lần xử lý đọc lệch đúng 1 ký tự. Dữ liệu là Pizza Hot 21/11: video upload (SVTRv2) so với khi phát lại làm camera (SE-ResNet34-C). Ghép theo thời gian, lệch tối đa 1,5 s, không dùng bảng ký tự nào: 476 lần.
+  - **Điểm của mỗi cặp** = tỉ lệ trong ICPR + tỉ lệ trên camera. Giữ 15 cặp đầu.
+
+| Hạng | Cặp | ICPR | Camera | Hạng | Cặp | ICPR | Camera |
+|---|---|---|---|---|---|---|---|
+| 1 | 6↔8 | 41 | 33 | 9 | O↔Q | 21 | 10 |
+| 2 | I↔T | 2 | 36 | 10 | Q↔U | 5 | 20 |
+| 3 | H↔M | 26 | 19 | 11 | 1↔3 | 16 | 11 |
+| 4 | B↔D | 13 | 26 | 12 | 4↔6 | 22 | 4 |
+| 5 | V↔Y | 16 | 20 | 13 | H↔N | 13 | 8 |
+| 6 | C↔E | 6 | 25 | 14 | 8↔9 | 17 | 5 |
+| 7 | B↔R | 12 | 19 | 15 | V↔W | 11 | 9 |
+| 8 | 0↔8 | 14 | 17 | | | | |
+
+- **Luật sinh cách đọc** (`readingVariants`):
+  - đổi đúng 1 ký tự sang ký tự cùng cặp;
+  - biển đúng mẫu Brazil (`LLLNNNN` hoặc Mercosul `LLLNLNN`, cùng luật với bộ giải mã) chỉ sinh biển đúng mẫu;
+  - hai dạng biển cũ/Mercosul của một biển tính là một;
+  - biển dưới 5 ký tự thì không sinh.
+- **Đo trên ICPR test** (3000 track mỗi model). "Biển thật trong danh sách" tính trên các lần model đọc sai.
+
+| Số cặp | Cách đọc mỗi biển | Biển thật trong danh sách (R34C / SVTRv2) | Thêm cách đọc model cân nhắc (≥ 2%) | Đọc đúng hoặc có trong danh sách | Lần lệch trên camera được bao |
+|---|---|---|---|---|---|
+| 10 | 4,0 | 20,9% / 21,3% | 52,3% / 49,1% | 89,1% / 89,6% | 47% |
+| **15** | **6,4** | **29,2% / 30,1%** | **53,6% / 51,6%** | **89,4% / 90,1%** | **55%** |
+| 20 | 9,2 | 33,6% / 33,7% | 54,8% / 52,7% | 89,6% / 90,4% | 62% |
+| tất cả (153) | 61,9 | 55,4% / 55,2% | 60,6% / 58,9% | 91,0% / 91,6% | 79% |
+
+- **Đọc bảng:**
+  - **Hai nguồn bổ sung cho nhau:**
+    - các cách đọc model tự cân nhắc (phần "model phân vân", trung bình khoảng 1 cách mỗi biển) đã có biển thật ở 49% lần đọc sai với R34C (43,7% với SVTRv2);
+    - bảng 15 cặp thêm khoảng 5 điểm, nhất là khi model chắc chắn mà vẫn sai.
+  - Với 15 cặp, danh sách khoảng 6 cách đọc vẫn đủ ngắn để đọc hết. Nâng lên 20 cặp chỉ thêm khoảng 1 điểm nhưng thêm 3 cách đọc mỗi biển.
+  - Tính trên mọi lượt đọc, cách đọc chính của model đúng 77,1% (R34C). Khi tính cả danh sách thì 89,4% lượt có biển thật ngay trong cách đọc chính hoặc trong danh sách.
+- **Thay đổi so với bảng 59 cặp:**
+  - Bỏ `I/1`: 0 lần trong 2000 lần đọc ICPR, vì biển Brazil cố định vị trí chữ và số.
+  - Bỏ `C/G` (hạng 21) và `3/8`, nên ví dụ cũ `GKD4J31`/`GKD4J81` không còn được nối.
+  - Trên camera của dự án, `I/T`, `C/E`, `Q/U`, `B/D` lại hay lệch hơn hẳn so với trên ICPR.
+- **`match=similar` với bảng mới** (`node scripts/eval_candidates.mjs --similar`):
+
+| Model | Khớp chính xác | Xấp xỉ, lệch 1 ký tự | Biển sai mỗi lần tìm |
+|---|---|---|---|
+| R34C | 77,1% | 83,8% | 0,002 |
+| SVTRv2 | 79,6% | 85,8% | 0,003 |
+
+  Bảng 59 cặp tìm ra 87,0% nhưng lẫn 0,007 biển sai mỗi lần tìm. Bảng mới lẫn ít hơn khoảng 3 lần và chỉ đưa ra những cặp model thật sự hay nhầm.
+- **Ví dụ thật** trên camera "Sáng 21/11 – San Telmo 09:00 (10 phút)":
+  - Model đọc `MIL3B15`. Danh sách là `MTL3B15` (I→T), **`HIL3B15`** (M→H), `MIL3D15`, `MIL3R15`, `MIL1B15`, `MIL3B35`. Ảnh cho thấy biển thật là `HIL3B15`, đứng thứ 2.
+  - Model đọc `SNI3C43` nhưng có cân nhắc `SNI3C41` (46%). Cách này đứng đầu danh sách, và ảnh cho thấy biển thật nhiều khả năng là `SNI3C41`.

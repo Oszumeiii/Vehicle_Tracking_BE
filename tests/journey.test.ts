@@ -9,7 +9,15 @@ import { workerOptions } from '../src/recognition/engine';
 import { ingestTrack } from '../src/live/ingest';
 import { haversineMeters, journeyLegs } from '../src/results/journey';
 import { CONFUSION_PAIRS } from '../src/results/confusions';
-import { changeCount, LOOKALIKE_PAIRS, similarSpellings } from '../src/results/lookalikes';
+import {
+  changeCount,
+  changesBetween,
+  LOOKALIKE_PAIRS,
+  pairRank,
+  readingVariants,
+  similarSpellings,
+  validPlate,
+} from '../src/results/lookalikes';
 import {
   confusableSpellings,
   fuzzyEdits,
@@ -731,59 +739,90 @@ test('of two copies of one file, the copy with a corrected read stands for both'
   );
 });
 
-test('look-alike spellings: one or two characters read as a look-alike, Mercosul counts none', () => {
+test('other readings: one character the models confuse most, valid plates, twins once', () => {
+  assert.equal(LOOKALIKE_PAIRS.length, 15);
   for (const { pair } of LOOKALIKE_PAIRS) assert.equal(pair, [...pair].sort().join(''));
   assert.equal(new Set(LOOKALIKE_PAIRS.map((p) => p.pair)).size, LOOKALIKE_PAIRS.length);
-  const kinds = (pair: string) => LOOKALIKE_PAIRS.find((p) => p.pair === pair)?.kinds;
-  assert.deepEqual(kinds('1I'), ['shape']);
-  assert.deepEqual(kinds('68'), ['ocr']);
-  assert.deepEqual(kinds('17'), ['shape', 'ocr']);
-  const spellings = similarSpellings('ABC3I34');
+  assert.deepEqual(
+    LOOKALIKE_PAIRS.map((p) => p.rank),
+    LOOKALIKE_PAIRS.map((_, i) => i + 1),
+  );
+  assert.equal(pairRank('8', '6'), 1);
+  assert.equal(pairRank('1', 'I'), null, 'the models do not confuse I and 1 on Brazilian plates');
+  const readings = (plate: string) =>
+    readingVariants(plate).map(
+      (r) => `${r.plate}:${r.change.from}>${r.change.to}:${r.change.rank}`,
+    );
+  // Most confused pair first: I/T (2), H/M (3), B/D (4), B/R (7), 3/1 and 1/3 (11).
+  assert.deepEqual(readings('MIL3B15'), [
+    'MTL3B15:I>T:2',
+    'HIL3B15:M>H:3',
+    'MIL3D15:B>D:4',
+    'MIL3R15:B>R:7',
+    'MIL1B15:3>1:11',
+    'MIL3B35:1>3:11',
+  ]);
+  assert.ok(!readings('ABC3I34').some((r) => r.startsWith('ABC3134')), 'I/1 is not a pair');
+  // A valid plate gets valid plates only; another text gets every replacement.
+  assert.ok(readingVariants('ABC3I34').every((r) => validPlate(r.plate)));
+  assert.ok(readingVariants('ABCD1234').some((r) => r.plate === 'ADCD1234'));
+  assert.equal(validPlate('ABC1234') && validPlate('ABC1C34') && !validPlate('AB1C234'), true);
+  assert.deepEqual(readingVariants('ABCD'), [], 'too short');
+  // The spellings looked up: the plate and its other format, then each reading and its other format.
+  const spellings = similarSpellings('MIL3B15');
+  assert.deepEqual([...spellings.keys()].slice(0, 4), ['MIL3B15', 'MIL3115', 'MTL3B15', 'MTL3115']);
   const changes = (spelling: string) =>
-    spellings.get(spelling)?.map((c) => `${c.from}>${c.to}:${c.kinds.join('+')}`);
-  assert.deepEqual(
-    [...spellings.keys()].slice(0, 2),
-    ['ABC3I34', 'ABC3834'],
-    'the plate, its twin',
-  );
-  assert.deepEqual(changes('ABC3I34'), []);
-  assert.deepEqual(changes('ABC3834'), ['I>8:mercosul']);
-  assert.deepEqual(changes('ABC3134'), ['I>1:shape']);
-  assert.deepEqual(changes('ABC3L34'), ['I>L:shape']);
-  assert.deepEqual(changes('A8C3I34'), ['B>8:shape']);
-  assert.deepEqual(changes('A8C3134'), ['B>8:shape', 'I>1:shape']);
-  assert.equal(spellings.get('ABC3X34'), undefined, 'I and X do not look alike');
-  assert.equal(changeCount(spellings.get('ABC3834')!), 0);
-  assert.equal(changeCount(spellings.get('A8C3134')!), 2);
-  // Ordered by the number of changes; a few hundred spellings at two changes.
-  const counts = [...spellings.values()].map(changeCount);
-  assert.deepEqual(
-    counts,
-    [...counts].sort((a, b) => a - b),
-  );
-  assert.ok(spellings.size > 300 && spellings.size < 1500, `${spellings.size} spellings`);
-  assert.ok(![...similarSpellings('ABC3I34', 1).values()].some((c) => changeCount(c) > 1));
-  assert.deepEqual([...similarSpellings('ABCD').keys()], ['ABCD'], 'too short for look-alikes');
+    spellings
+      .get(spelling)
+      ?.map((c) => `${c.from}>${c.to}${c.mercosul ? ':mercosul' : `:${c.rank}`}`);
+  assert.deepEqual(changes('MIL3B15'), []);
+  assert.deepEqual(changes('MIL3115'), ['B>1:mercosul']);
+  assert.deepEqual(changes('HIL3B15'), ['M>H:3']);
+  assert.deepEqual(changes('MIL3315'), ['B>D:4', 'D>3:mercosul']);
+  assert.equal(spellings.get('MIL3X15'), undefined);
+  assert.deepEqual([...spellings.values()].map(changeCount), [
+    0,
+    0,
+    ...Array(spellings.size - 2).fill(1),
+  ]);
+  assert.deepEqual([...similarSpellings('ABCD').keys()], ['ABCD']);
+  assert.deepEqual(changesBetween('SNI3C43', 'SNI3C41'), [
+    { index: 6, from: '3', to: '1', rank: 11, mercosul: false },
+  ]);
+  assert.deepEqual(changesBetween('MIL3B15', 'MIL3B16'), [
+    { index: 6, from: '5', to: '6', rank: null, mercosul: false },
+  ]);
+  assert.deepEqual(changesBetween('MIL3B15', 'MIL3115'), [
+    { index: 4, from: 'B', to: '1', rank: null, mercosul: true },
+  ]);
 });
 
-test('approximate search lists the plates read with look-alike characters, grouped and ranked', async () => {
+test('other readings of a plate: the model alternatives, then look-alikes, seen in one camera or video', async () => {
   const gate = await camera('similar A', PLACES.atlantica);
   const street = await camera('similar B', PLACES.brasil);
   const a = await session(gate.id);
   const b = await session(street.id);
-  // GKD4J31 twice; its old plate; 3 read as 8 on both cameras; 3 as 8 and G as C; an unrelated
-  // character (X); a rejected read; and a read of the stranger's own camera.
-  await track(a, 'e000-t000001', 'GKD4J31', '2026-06-01T08:00:00Z');
-  await track(a, 'e000-t000002', 'GKD4J31', '2026-06-01T08:10:00Z');
-  await track(a, 'e000-t000003', 'GKD4931', '2026-06-01T08:20:00Z');
-  await track(a, 'e000-t000004', 'GKD4J81', '2026-06-01T08:30:00Z');
-  await track(b, 'e000-t000001', 'GKD4J81', '2026-06-01T08:31:00Z');
-  await track(a, 'e000-t000005', 'CKD4J81', '2026-06-01T08:40:00Z');
-  await track(a, 'e000-t000006', 'GKD4J3X', '2026-06-01T08:50:00Z');
-  const rejected = await track(a, 'e000-t000007', 'GKD4JB1', '2026-06-01T09:00:00Z');
+  // MIL3B15 twice (the first with the model's alternatives), its old plate, H read for M, a
+  // rejected I/T read; B/R on the other camera; and a reading on the stranger's own camera.
+  const first = await track(a, 'e000-t000001', 'MIL3B15', '2026-06-01T08:00:00Z', [
+    { text: 'MIL3B15', probability: 0.62 },
+    { text: 'HIL3B15', probability: 0.3 },
+    { text: 'MIL3B16', probability: 0.05 },
+  ]);
+  await track(a, 'e000-t000002', 'MIL3B15', '2026-06-01T08:10:00Z');
+  await track(a, 'e000-t000003', 'HIL3B15', '2026-06-01T08:12:00Z');
+  await track(a, 'e000-t000004', 'MIL3115', '2026-06-01T08:20:00Z');
+  const rejected = await track(a, 'e000-t000005', 'MTL3B15', '2026-06-01T08:30:00Z');
   await db().query("UPDATE plate_appearances SET review_status='rejected' WHERE job_id=$1", [
     rejected,
   ]);
+  await track(b, 'e000-t000001', 'MIL3R15', '2026-06-01T08:31:00Z');
+  const video = await upload('similar.mp4', 'similar-video', [
+    ['MIL3B15', 10, 12],
+    ['MIL1B15', 40, 42],
+  ]);
+  const job = (await db().query('SELECT id FROM recognition_jobs WHERE media_id=$1', [video]))
+    .rows[0].id;
   const theirs = (
     await api
       .post('/api/v2/stream-sources')
@@ -802,109 +841,110 @@ test('approximate search lists the plates read with look-alike characters, group
     started.id,
   ]);
   const their = (await db().query('SELECT * FROM live_sessions WHERE id=$1', [started.id])).rows[0];
-  await track(their, 'e000-t000001', 'GKD4J81', '2026-06-01T08:35:00Z');
+  await track(their, 'e000-t000001', 'MIL3D15', '2026-06-01T08:35:00Z');
+  const summary = async (query: Record<string, string>, role: keyof typeof users = 'owner') =>
+    (await api.get('/api/v2/plates/mil-3b15/similar').query(query).set(as(role)).expect(200)).body;
+  const seen = (body: any) => body.variants.map((v: any) => `${v.plate}:${v.source}:${v.reads}`);
 
-  const summary = (await api.get('/api/v2/plates/gkd-4j31/similar').set(as('owner')).expect(200))
-    .body;
-  assert.equal(summary.plate, 'GKD4J31');
-  assert.equal(summary.max_changes, 2);
-  assert.equal(summary.exact.reads, 2);
-  assert.deepEqual(summary.exact.changes, []);
-  assert.deepEqual(
-    summary.similar.map((s: any) => [
-      s.plate,
-      s.changed,
-      s.reads,
-      s.cameras.map((c: any) => c.name),
-    ]),
-    [
-      ['GKD4931', 0, 1, ['similar A']],
-      ['GKD4J81', 1, 2, ['similar A', 'similar B']],
-      ['CKD4J81', 2, 1, ['similar A']],
-    ],
-  );
-  assert.deepEqual(summary.similar[1].changes, [
-    { index: 5, from: '3', to: '8', kinds: ['shape'] },
+  // One camera: the plate with its old format, then the look-alikes, most confused pair first.
+  const onA = await summary({ stream_source_id: gate.id });
+  assert.equal(onA.plate, 'MIL3B15');
+  assert.equal(onA.exact.reads, 3);
+  assert.equal(onA.exact.last_seen, '2026-06-01T08:20:00.000Z');
+  assert.ok(onA.exact.primary_detection_id);
+  assert.deepEqual(seen(onA), [
+    'MTL3B15:lookalike:0',
+    'HIL3B15:lookalike:1',
+    'MIL3D15:lookalike:0',
+    'MIL3R15:lookalike:0',
+    'MIL1B15:lookalike:0',
+    'MIL3B35:lookalike:0',
   ]);
-  assert.ok(summary.similar[1].primary_detection_id);
-  assert.equal(summary.similar[1].last_seen, '2026-06-01T08:31:00.000Z');
-  assert.ok(summary.spellings.includes('GKD4J81') && !summary.spellings.includes('GKD4J3X'));
-  assert.ok(summary.pairs.length > 50);
-  // One character at most; one camera; another user's reads stay theirs.
-  const one = (
-    await api.get('/api/v2/plates/GKD4J31/similar?max_changes=1').set(as('owner')).expect(200)
-  ).body;
-  assert.deepEqual(
-    one.similar.map((s: any) => s.plate),
-    ['GKD4931', 'GKD4J81'],
-  );
-  const onB = (
-    await api
-      .get('/api/v2/plates/GKD4J31/similar')
-      .query({ stream_source_id: street.id })
-      .set(as('owner'))
-      .expect(200)
-  ).body;
-  assert.equal(onB.exact, null);
-  assert.deepEqual(
-    onB.similar.map((s: any) => [s.plate, s.reads]),
-    [['GKD4J81', 1]],
-  );
-  const stranger = (await api.get('/api/v2/plates/GKD4J31/similar').set(as('stranger')).expect(200))
-    .body;
-  assert.equal(stranger.exact, null);
-  assert.deepEqual(
-    stranger.similar.map((s: any) => [s.plate, s.cameras.map((c: any) => c.name)]),
-    [['GKD4J81', ['their camera']]],
-  );
-  // Refreshing the same search is logged once.
+  assert.deepEqual(onA.variants[1].changes, [
+    { index: 0, from: 'M', to: 'H', rank: 3, mercosul: false },
+  ]);
+  assert.equal(onA.variants[1].rank, 3);
+  assert.equal(onA.variants[1].last_seen, '2026-06-01T08:12:00.000Z');
+  assert.ok(onA.spellings.includes('MIL3115') && onA.spellings.includes('MIL3315'));
+  assert.equal(onA.pairs.length, 15);
+  // A read of the plate: the readings the model weighed come first, most likely first.
+  const appearance = (await db().query('SELECT id FROM plate_appearances WHERE job_id=$1', [first]))
+    .rows[0].id;
+  const read = await summary({ stream_source_id: gate.id, result_id: appearance });
+  assert.deepEqual(seen(read).slice(0, 3), [
+    'HIL3B15:model:1',
+    'MIL3B16:model:0',
+    'MTL3B15:lookalike:0',
+  ]);
+  assert.equal(read.variants[0].probability, 0.3);
+  assert.equal(read.variants[0].rank, 3);
+  assert.equal(read.variants[1].rank, null, '5/6 is not a pair');
+  assert.equal(read.variants.filter((v: any) => v.plate === 'HIL3B15').length, 1);
+  // The other camera, one recognition of a video, everything the owner may see.
+  const onB = await summary({ stream_source_id: street.id });
+  assert.equal(onB.exact.reads, 0);
+  assert.equal(onB.exact.result_id, null);
+  assert.ok(seen(onB).includes('MIL3R15:lookalike:1'));
+  const inVideo = await summary({ job_id: job });
+  assert.equal(inVideo.exact.reads, 1);
+  assert.equal(inVideo.exact.start_seconds, 10);
+  assert.equal(inVideo.variants.find((v: any) => v.plate === 'MIL1B15').start_seconds, 40);
+  assert.ok(seen(inVideo).includes('MIL1B15:lookalike:1'));
+  assert.ok(seen(inVideo).includes('HIL3B15:lookalike:0'));
+  const all = await summary({});
+  assert.equal(all.exact.reads, 4);
+  assert.ok(seen(all).includes('MIL3D15:lookalike:0'), "the stranger's read stays theirs");
+  const stranger = await summary({}, 'stranger');
+  assert.equal(stranger.exact.reads, 0);
+  assert.ok(seen(stranger).includes('MIL3D15:lookalike:1'));
+  // Searches are logged once per plate every 10 minutes; reads of one result are not searches.
   const logged = await db().query(
-    "SELECT count(*)::int AS n FROM audit_log WHERE user_id=$1 AND action='results.search' AND details->>'plate'='GKD4J31' AND details->>'match'='similar'",
+    "SELECT count(*)::int AS n FROM audit_log WHERE user_id=$1 AND action='results.search' AND details->>'plate'='MIL3B15' AND details->>'match'='similar'",
     [users.owner.id],
   );
   assert.equal(logged.rows[0].n, 1);
-  await api.get('/api/v2/plates/GKD4J31/similar?max_changes=4').set(as('owner')).expect(422);
+  await api.get('/api/v2/plates/MIL3B15/similar?max_changes=2').set(as('owner')).expect(422);
 
-  // The Results page lists every read (reviewed ones too), fewest changes first, then newest.
+  // The Results page lists every read (reviewed ones too): the plate first, then newest.
   const list = (
     await api
       .get('/api/v2/recognition-results')
-      .query({ plate: 'GKD4J31', match: 'similar', stream_source_id: gate.id })
+      .query({ plate: 'MIL3B15', match: 'similar', stream_source_id: gate.id })
       .set(as('owner'))
       .expect(200)
   ).body;
   assert.deepEqual(
     list.items.map((item: any) => [item.effective_text, item.match_distance]),
     [
-      ['GKD4931', 0],
-      ['GKD4J31', 0],
-      ['GKD4J31', 0],
-      ['GKD4JB1', 1],
-      ['GKD4J81', 1],
-      ['CKD4J81', 2],
+      ['MIL3115', 0],
+      ['MIL3B15', 0],
+      ['MIL3B15', 0],
+      ['MTL3B15', 1],
+      ['HIL3B15', 1],
     ],
   );
   assert.deepEqual(
-    list.items[5].match_changes.map((c: any) => `${c.from}>${c.to}`),
-    ['G>C', '3>8'],
+    list.items[4].match_changes.map((c: any) => `${c.from}>${c.to}`),
+    ['M>H'],
   );
+  assert.equal(list.items[0].match_changes[0].mercosul, true);
   assert.deepEqual(list.items[1].match_changes, []);
   const grouped = (
     await api
       .get('/api/v2/recognition-results')
-      .query({ plate: 'GKD4J31', match: 'similar', group_by: 'sighting' })
+      .query({ plate: 'MIL3B15', match: 'similar', group_by: 'sighting' })
       .set(as('owner'))
       .expect(200)
   ).body;
   assert.equal(grouped.items[0].match_distance, 0);
-  // Journeys follow the look-alike reads too.
+  // Journeys follow the readings too.
   const journey = (
-    await api.get('/api/v2/plates/GKD4J31/journey?match=similar').set(as('owner')).expect(200)
+    await api.get('/api/v2/plates/MIL3B15/journey?match=similar').set(as('owner')).expect(200)
   ).body;
   const viaB = journey.points.find((p: any) => p.camera.name === 'similar B');
-  assert.equal(viaB.plate, 'GKD4J81');
+  assert.equal(viaB.plate, 'MIL3R15');
   assert.deepEqual(
     viaB.match_changes.map((c: any) => `${c.from}>${c.to}`),
-    ['3>8'],
+    ['B>R'],
   );
 });

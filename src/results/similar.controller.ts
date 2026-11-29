@@ -15,76 +15,99 @@ import { ApiFailures, ApiTimeRange } from '../common/openapi';
 import { LookalikeChangeResponse } from '../common/api-models';
 import { AuthGuard } from '../auth/auth.guard';
 import { AuditLog } from '../audit/audit';
-import { plateQuery } from './plate-match';
-import {
-  Change,
-  changeCount,
-  DEFAULT_CHANGES,
-  LOOKALIKE_PAIRS,
-  MAX_CHANGES,
-  similarSpellings,
-} from './lookalikes';
+import { plateQuery, plateTwins } from './plate-match';
+import { Change, changesBetween, LOOKALIKE_PAIRS, readingVariants, validPlate } from './lookalikes';
 
 type Row = Record<string, any>;
 
 // One audit row per plate and user in this window: pages refresh the summary as reads arrive.
 const AUDIT_MINUTES = 10;
 
+const id = z.string().min(1).max(64);
 const similarQuery = z
   .object({
-    max_changes: z.coerce.number().int().min(0).max(MAX_CHANGES).default(DEFAULT_CHANGES),
-    stream_source_id: z.string().min(1).max(64).optional(),
+    stream_source_id: id.optional(),
+    job_id: id.optional(),
+    result_id: id.optional(),
     captured_from: instant,
     captured_to: instant,
   })
   .strict();
 
-class SimilarCameraResponse {
-  @ApiProperty() id!: string;
-  @ApiProperty() name!: string;
+class SimilarSeenResponse {
+  @ApiProperty({
+    type: 'integer',
+    description: 'Reads of it (and its other Brazilian format) in the scope; 0: not seen.',
+  })
+  reads!: number;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) last_seen!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Its latest read, for the evidence.' })
+  result_id!: string | null;
+  @ApiProperty({ type: String, nullable: true }) primary_detection_id!: string | null;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      'Where its latest read starts in the video (a replay camera or an upload), in seconds.',
+  })
+  start_seconds!: number | null;
 }
 
-class SimilarPlateResponse {
-  @ApiProperty({ description: 'A plate read in the system.' }) plate!: string;
+class SimilarExactResponse extends SimilarSeenResponse {
+  @ApiProperty({ description: 'The searched plate.' }) plate!: string;
+}
+
+class SimilarVariantResponse extends SimilarSeenResponse {
+  @ApiProperty({ description: 'Another way the plate could have been read.' }) plate!: string;
   @ApiProperty({
-    type: [LookalikeChangeResponse],
-    description: 'Characters of the searched plate it has as a look-alike; empty for the plate.',
+    enum: ['model', 'lookalike'],
+    description:
+      'model: a reading the OCR decoder weighed for result_id (BE #95); lookalike: one character replaced by the one it is confused with most (LOOKALIKE_PAIRS).',
   })
+  source!: 'model' | 'lookalike';
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description: 'model: its share of the decoder beam.',
+  })
+  probability!: number | null;
+  @ApiProperty({ type: [LookalikeChangeResponse], description: 'The characters it changes.' })
   changes!: LookalikeChangeResponse[];
   @ApiProperty({
     type: 'integer',
-    description: 'Characters changed (0: the plate, or its other Brazilian format).',
+    nullable: true,
+    description:
+      'Rank of the confused pair (1 = confused most) when it changes one look-alike character.',
   })
-  changed!: number;
-  @ApiProperty({ type: 'integer', description: 'Reads of this plate (live and uploads).' })
-  reads!: number;
-  @ApiProperty({ type: 'integer', description: 'Of them, from uploaded videos.' })
-  upload_reads!: number;
-  @ApiProperty({ type: String, format: 'date-time', nullable: true }) last_seen!: string | null;
-  @ApiProperty({ type: [SimilarCameraResponse], description: 'Cameras that read it.' })
-  cameras!: SimilarCameraResponse[];
-  @ApiProperty({ description: 'Its latest result, for the evidence.' }) result_id!: string;
-  @ApiProperty({ type: String, nullable: true }) primary_detection_id!: string | null;
+  rank!: number | null;
 }
 
 class LookalikePairResponse {
-  @ApiProperty({ description: 'Two characters, sorted ("18" is 1 and 8).' }) pair!: string;
-  @ApiProperty({ type: [String], enum: ['shape', 'ocr'] }) kinds!: string[];
+  @ApiProperty({ description: 'Two characters, sorted ("68" is 6 and 8).' }) pair!: string;
+  @ApiProperty({ type: 'integer', description: '1 = confused most.' }) rank!: number;
+  @ApiProperty({
+    type: 'integer',
+    description: 'Substitutions on the ICPR validation tracks (2 models).',
+  })
+  icpr!: number;
+  @ApiProperty({ type: 'integer', description: 'Disagreements on the Balneário Camboriú footage.' })
+  camera!: number;
 }
 
 class SimilarResponse {
   @ApiProperty() plate!: string;
-  @ApiProperty({ type: 'integer' }) max_changes!: number;
-  @ApiProperty({ type: SimilarPlateResponse, nullable: true, description: 'The plate itself.' })
-  exact!: SimilarPlateResponse | null;
+  @ApiProperty({ type: SimilarExactResponse, description: 'The plate itself in the scope.' })
+  exact!: SimilarExactResponse;
   @ApiProperty({
-    type: [SimilarPlateResponse],
-    description: 'Other plates read in the system: fewest changes first, then most reads.',
+    type: [SimilarVariantResponse],
+    description:
+      "Other readings, the model's first (most likely first), then the look-alikes (most confused first).",
   })
-  similar!: SimilarPlateResponse[];
+  variants!: SimilarVariantResponse[];
   @ApiProperty({
     type: [String],
-    description: 'Every spelling looked up (to recognise new reads as they arrive).',
+    description:
+      'Every spelling looked up, both Brazilian formats (to recognise new reads as they arrive).',
   })
   spellings!: string[];
   @ApiProperty({ type: [LookalikePairResponse], description: 'The look-alike pairs used.' })
@@ -103,34 +126,68 @@ export class SimilarController {
   ) {}
 
   /**
-   * Approximate search: which plates read in the system are the searched one with some
-   * characters read as a look-alike (I/1, B/8, 6/8, H/M...), grouped by plate. Reads the actor
-   * may see, as on the Results page; reads reviewed as rejected or unreadable are left out.
+   * The other ways a plate could have been read, and which of them were read in one camera or
+   * one processed video: the model's own alternatives for a read (result_id), then the plate
+   * with one character replaced by the one the OCR models confuse most (6/8, I/T, H/M...).
+   * Reads the actor may see; reads reviewed as rejected or unreadable are left out.
    */
   @Get('plates/:plate/similar')
   @ApiResponse({ status: 200, type: SimilarResponse })
   @ApiParam({ name: 'plate', description: 'Plate text; spaces, hyphens and dots are ignored.' })
   @ApiQuery({
-    name: 'max_changes',
+    name: 'stream_source_id',
     required: false,
-    schema: { type: 'integer', minimum: 0, maximum: MAX_CHANGES, default: DEFAULT_CHANGES },
-    description:
-      'Most characters a read may have as a look-alike (plates under 5 characters: none).',
+    description: 'Count reads of this camera only.',
   })
-  @ApiQuery({ name: 'stream_source_id', required: false, description: 'Only this camera.' })
+  @ApiQuery({
+    name: 'job_id',
+    required: false,
+    description: 'Count reads of this recognition of a video only.',
+  })
+  @ApiQuery({
+    name: 'result_id',
+    required: false,
+    description:
+      'A read of the plate: its model alternatives come first (and the search is not audited).',
+  })
   @ApiTimeRange('captured_from', 'captured_to')
   async similar(@Req() req: { user: Actor }, @Param('plate') raw: string, @Query() input: unknown) {
     const q = similarQuery.parse(input);
     checkDates(q.captured_from, q.captured_to);
     const plate = plateQuery(raw);
-    const spellings = similarSpellings(plate, q.max_changes);
-    const values: unknown[] = [req.user.role === 'admin', req.user.id, [...spellings.keys()]];
+    const model = q.result_id ? await this.modelReadings(req.user, q.result_id, plate) : [];
+    const sameAs = (a: string, b: string) => plateTwins(a).includes(b);
+    const readings = [
+      ...model.map((reading) => ({
+        plate: reading.text,
+        source: 'model' as const,
+        probability: reading.probability,
+        changes: changesBetween(plate, reading.text),
+      })),
+      ...readingVariants(plate)
+        .filter((reading) => !model.some((other) => sameAs(other.text, reading.plate)))
+        .map((reading) => ({
+          plate: reading.plate,
+          source: 'lookalike' as const,
+          probability: null,
+          changes: [reading.change],
+        })),
+    ];
+    const spellings = [
+      ...new Set([plate, ...readings.map((reading) => reading.plate)].flatMap(plateTwins)),
+    ];
+    const values: unknown[] = [req.user.role === 'admin', req.user.id, spellings];
     const clauses = [
       JOB_OWNER,
-      '(j.live_session_id IS NOT NULL OR latest.id IS NOT NULL)',
       "a.review_status NOT IN ('rejected','unreadable')",
       'a.effective_text=ANY($3::text[])',
     ];
+    // A given recognition of a video counts even if it is not the latest; otherwise only the
+    // latest recognition of each video does, as on the Results page.
+    if (q.job_id) {
+      values.push(q.job_id);
+      clauses.push(`j.id=$${values.length}`);
+    } else clauses.push('(j.live_session_id IS NOT NULL OR latest.id IS NOT NULL)');
     for (const [value, sql] of [
       [q.stream_source_id, 's.stream_source_id='],
       [q.captured_from, 'j.captured_from>='],
@@ -140,25 +197,17 @@ export class SimilarController {
         values.push(value);
         clauses.push(`${sql}$${values.length}`);
       }
-    const at = 'coalesce(j.captured_from,m.uploaded_at)';
+    const at =
+      'coalesce(j.captured_from,m.recorded_at+make_interval(secs=>a.start_seconds),m.uploaded_at)';
     const { rows } = await this.db.query(
-      `SELECT a.effective_text AS plate, count(*)::int AS reads,
-        count(*) FILTER (WHERE j.media_id IS NOT NULL)::int AS upload_reads,
-        max(${at}) AS last_seen,
+      `SELECT a.effective_text AS plate, count(*)::int AS reads, max(${at}) AS last_seen,
         (array_agg(a.id ORDER BY ${at} DESC NULLS LAST, a.id DESC))[1] AS result_id,
-        array_remove(array_agg(DISTINCT c.id), NULL) AS camera_ids
+        (array_agg(a.start_seconds ORDER BY ${at} DESC NULLS LAST, a.id DESC))[1] AS start_seconds
       FROM plate_appearances a JOIN ${JOB_SOURCES} ON j.id=a.job_id
       LEFT JOIN ${LATEST_UPLOAD_RUN} latest ON latest.id=j.id
       WHERE ${clauses.join(' AND ')}
       GROUP BY a.effective_text`,
       values,
-    );
-    const cameras = new Map<string, string>(
-      (
-        await this.db.query('SELECT id, name FROM stream_sources WHERE id=ANY($1::text[])', [
-          [...new Set(rows.flatMap((row) => row.camera_ids as string[]))],
-        ])
-      ).rows.map((row) => [row.id, row.name]),
     );
     const detections = new Map<string, string>(
       (
@@ -169,46 +218,73 @@ export class SimilarController {
         )
       ).rows.map((row) => [row.appearance_id, row.id]),
     );
-    const view = (row: Row) => {
-      const changes: Change[] = spellings.get(row.plate) ?? [];
+    const byText = new Map<string, Row>(rows.map((row) => [row.plate, row]));
+    // A plate and its other Brazilian format are one vehicle: their reads add up.
+    const seen = (text: string) => {
+      const found = plateTwins(text)
+        .map((spelling) => byText.get(spelling))
+        .filter((row): row is Row => Boolean(row));
+      if (!found.length)
+        return {
+          reads: 0,
+          last_seen: null,
+          result_id: null,
+          primary_detection_id: null,
+          start_seconds: null,
+        };
+      const latest = found.reduce((a, b) => ((b.last_seen ?? 0) > (a.last_seen ?? 0) ? b : a));
       return {
-        plate: row.plate as string,
-        changes,
-        changed: changeCount(changes),
-        reads: row.reads as number,
-        upload_reads: row.upload_reads as number,
-        last_seen: row.last_seen ? (row.last_seen as Date).toISOString() : null,
-        cameras: (row.camera_ids as string[])
-          .map((id) => ({ id, name: cameras.get(id) ?? id }))
-          .sort((a, b) => a.name.localeCompare(b.name)),
-        result_id: row.result_id as string,
-        primary_detection_id: detections.get(row.result_id) ?? null,
+        reads: found.reduce((sum, row) => sum + row.reads, 0),
+        last_seen: latest.last_seen ? (latest.last_seen as Date).toISOString() : null,
+        result_id: latest.result_id as string,
+        primary_detection_id: detections.get(latest.result_id) ?? null,
+        start_seconds: latest.start_seconds === null ? null : Number(latest.start_seconds),
       };
     };
-    const exact = rows.find((row) => row.plate === plate);
-    const similar = rows
-      .filter((row) => row.plate !== plate)
-      .map(view)
-      .sort(
-        (a, b) =>
-          a.changed - b.changed ||
-          b.reads - a.reads ||
-          String(b.last_seen).localeCompare(String(a.last_seen)) ||
-          a.plate.localeCompare(b.plate),
-      );
-    await this.recordSearch(req, plate, q.stream_source_id);
+    if (!q.result_id) await this.recordSearch(req, plate, q);
     return {
       plate,
-      max_changes: q.max_changes,
-      exact: exact ? view(exact) : null,
-      similar,
-      spellings: [...spellings.keys()],
+      exact: { plate, ...seen(plate) },
+      variants: readings.map((reading) => ({
+        ...reading,
+        rank: oneRank(reading.changes),
+        ...seen(reading.plate),
+      })),
+      spellings,
       pairs: LOOKALIKE_PAIRS,
     };
   }
 
+  /**
+   * The readings the OCR decoder weighed for a read besides the one it chose (plate_candidates,
+   * kept from 2 %), most likely first: not the plate itself or its other format, valid plates
+   * when the plate is one, the two formats of one plate once.
+   */
+  private async modelReadings(actor: Actor, resultId: string, plate: string) {
+    const { rows } = await this.db.query(
+      `SELECT pc.text, pc.probability FROM plate_candidates pc
+        JOIN plate_appearances a ON a.id=pc.appearance_id JOIN ${JOB_SOURCES} ON j.id=a.job_id
+      WHERE pc.appearance_id=$3 AND ${JOB_OWNER} ORDER BY pc.probability DESC, pc.rank`,
+      [actor.role === 'admin', actor.id, resultId],
+    );
+    const strict = validPlate(plate);
+    const taken = new Set(plateTwins(plate));
+    const readings: { text: string; probability: number }[] = [];
+    for (const row of rows) {
+      if ((strict && !validPlate(row.text)) || plateTwins(row.text).some((text) => taken.has(text)))
+        continue;
+      plateTwins(row.text).forEach((text) => taken.add(text));
+      readings.push({ text: row.text, probability: Number(row.probability) });
+    }
+    return readings;
+  }
+
   /** The search goes to the audit log, once per plate and user every AUDIT_MINUTES. */
-  private async recordSearch(req: { user: Actor }, plate: string, camera?: string) {
+  private async recordSearch(
+    req: { user: Actor },
+    plate: string,
+    scope: { stream_source_id?: string; job_id?: string },
+  ) {
     const recent = await this.db.query(
       `SELECT 1 FROM audit_log WHERE user_id=$1 AND action='results.search'
         AND details->>'plate'=$2 AND details->>'match'='similar'
@@ -217,7 +293,18 @@ export class SimilarController {
     );
     if (!recent.rows.length)
       await this.audit.record(req, 'results.search', {
-        details: { plate, match: 'similar', stream_source_id: camera },
+        details: {
+          plate,
+          match: 'similar',
+          stream_source_id: scope.stream_source_id,
+          job_id: scope.job_id,
+        },
       });
   }
+}
+
+/** The rank of the look-alike pair when a reading changes exactly one character, else null. */
+function oneRank(changes: Change[]) {
+  const real = changes.filter((change) => !change.mercosul);
+  return real.length === 1 ? real[0].rank : null;
 }
