@@ -887,6 +887,8 @@ test('other readings of a plate: the model alternatives, then look-alikes, seen 
   assert.ok(seen(onB).includes('MIL3R15:lookalike:1'));
   const inVideo = await summary({ job_id: job });
   assert.equal(inVideo.exact.reads, 1);
+  assert.equal(inVideo.exact.start_seconds, 10);
+  assert.equal(inVideo.variants.find((v: any) => v.plate === 'MIL1B15').start_seconds, 40);
   assert.ok(seen(inVideo).includes('MIL1B15:lookalike:1'));
   assert.ok(seen(inVideo).includes('HIL3B15:lookalike:0'));
   const all = await summary({});

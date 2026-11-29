@@ -44,6 +44,13 @@ class SimilarSeenResponse {
   @ApiProperty({ type: String, nullable: true, description: 'Its latest read, for the evidence.' })
   result_id!: string | null;
   @ApiProperty({ type: String, nullable: true }) primary_detection_id!: string | null;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      'Where its latest read starts in the video (a replay camera or an upload), in seconds.',
+  })
+  start_seconds!: number | null;
 }
 
 class SimilarExactResponse extends SimilarSeenResponse {
@@ -194,7 +201,8 @@ export class SimilarController {
       'coalesce(j.captured_from,m.recorded_at+make_interval(secs=>a.start_seconds),m.uploaded_at)';
     const { rows } = await this.db.query(
       `SELECT a.effective_text AS plate, count(*)::int AS reads, max(${at}) AS last_seen,
-        (array_agg(a.id ORDER BY ${at} DESC NULLS LAST, a.id DESC))[1] AS result_id
+        (array_agg(a.id ORDER BY ${at} DESC NULLS LAST, a.id DESC))[1] AS result_id,
+        (array_agg(a.start_seconds ORDER BY ${at} DESC NULLS LAST, a.id DESC))[1] AS start_seconds
       FROM plate_appearances a JOIN ${JOB_SOURCES} ON j.id=a.job_id
       LEFT JOIN ${LATEST_UPLOAD_RUN} latest ON latest.id=j.id
       WHERE ${clauses.join(' AND ')}
@@ -217,13 +225,20 @@ export class SimilarController {
         .map((spelling) => byText.get(spelling))
         .filter((row): row is Row => Boolean(row));
       if (!found.length)
-        return { reads: 0, last_seen: null, result_id: null, primary_detection_id: null };
+        return {
+          reads: 0,
+          last_seen: null,
+          result_id: null,
+          primary_detection_id: null,
+          start_seconds: null,
+        };
       const latest = found.reduce((a, b) => ((b.last_seen ?? 0) > (a.last_seen ?? 0) ? b : a));
       return {
         reads: found.reduce((sum, row) => sum + row.reads, 0),
         last_seen: latest.last_seen ? (latest.last_seen as Date).toISOString() : null,
         result_id: latest.result_id as string,
         primary_detection_id: detections.get(latest.result_id) ?? null,
+        start_seconds: latest.start_seconds === null ? null : Number(latest.start_seconds),
       };
     };
     if (!q.result_id) await this.recordSearch(req, plate, q);
