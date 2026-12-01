@@ -481,6 +481,9 @@ export class LiveManager {
         log.write(`[stdout] ${line}\n`);
         return;
       }
+      // The session's own log keeps its status changes and errors beside what it prints;
+      // stats and vehicles stay in the database, or a 24/7 camera's log would never stop growing.
+      if (event.type === 'status' || event.type === 'error') log.write(`${line}\n`);
       run.queue = run.queue
         .then(() => this.handle(run, event))
         .catch((error) => {

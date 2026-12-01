@@ -412,6 +412,23 @@ test('live manager runs a session, ingests tracks as jobs and stops on request',
   );
   assert.equal(running.status, 'running');
   assert.ok(running.started_at);
+  // The session's own log keeps its status changes, not its stats or vehicles.
+  const statusLog = await until(
+    () => readFile(join(folder, 'live.log'), 'utf8').catch(() => ''),
+    (text) => text.includes('"running"'),
+    'status lines in live.log',
+  );
+  assert.deepEqual(
+    statusLog
+      .trim()
+      .split('\n')
+      .map((line) => [JSON.parse(line).type, JSON.parse(line).status]),
+    [
+      ['status', 'starting'],
+      ['status', 'connecting'],
+      ['status', 'running'],
+    ],
+  );
   assert.equal(running.stats.frames_read, 30);
   await until(
     async () =>

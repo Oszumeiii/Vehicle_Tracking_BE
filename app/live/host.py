@@ -18,6 +18,7 @@ A job runs app.recognition.runner.execute with the shared models and writes
 progress.json / recognition-result.json next to its payload, and what its thread
 prints to worker.log there, like the job subprocess (see ThreadLog);
 its end is {"type": "exit", "job": ID, "code": 0|1}.
+What a session's thread prints goes to live.log in its out folder, like a session subprocess.
 Events are the single-session JSON lines plus "session": ID, and a final
 {"type": "exit", "session": ID, "code": 0|1} once a session's thread is done.
 Host-level events have no session: {"type": "host", "status": "ready"|"stopped"}.
@@ -41,30 +42,59 @@ STARTUP_CODES = {"ENVIRONMENT_ERROR", "CUDA_UNAVAILABLE", "CUDA_ERROR", "CHECKPO
 
 
 class ThreadLog:
-    """sys.stderr of the host (main_host installs it). What an upload job's thread writes
-    (progress, warnings, a traceback) goes to that job's worker.log, where a job subprocess's
-    output goes too; everything else goes to the host's stderr (live/host.log). Threads a job
-    starts itself still write to the host's stderr."""
+    """sys.stderr of the host (main_host installs it). What an upload job's or a live session's
+    thread writes (progress, warnings, a traceback), and the threads it starts, goes to that
+    job's worker.log or that session's live.log, where a job or session subprocess's output goes
+    too. Everything else goes to the host's stderr (live/host.log), the shared GPU thread
+    included: it serves every session and job."""
 
     def __init__(self, base):
         self.base, self.local = base, threading.local()
 
-    def _target(self):
-        return getattr(self.local, "stream", None) or self.base
+    @classmethod
+    def install(cls, base):
+        """Become sys.stderr; a thread started by a routed thread writes to the same file."""
+        log = cls(base)
+        sys.stderr = log
+        start = threading.Thread.start
+
+        def inherit(thread):
+            stream = getattr(log.local, "stream", None)
+            if stream is not None:
+                run = thread.run
+
+                def routed():
+                    log.local.stream = stream
+                    run()
+                thread.run = routed
+            start(thread)
+        threading.Thread.start = inherit
+        return log
 
     def write(self, text):
-        return self._target().write(text)
+        stream = getattr(self.local, "stream", None)
+        if stream is not None:
+            try:
+                return stream.write(text)
+            except ValueError:  # closed: its job or session ended while this thread lives on
+                pass
+        return self.base.write(text)
 
     def flush(self):
-        self._target().flush()
+        stream = getattr(self.local, "stream", None)
+        if stream is not None and not stream.closed:
+            stream.flush()
+        else:
+            self.base.flush()
 
     def __getattr__(self, name):
         return getattr(self.base, name)
 
 
 def route_thread_output(path):
-    """Send what the calling thread writes to sys.stderr to path (appended, line by line) until
-    the returned function is called. Does nothing unless sys.stderr is a ThreadLog."""
+    """Send what the calling thread, and the threads it starts from now on, write to sys.stderr to
+    path (appended, line by line) until the returned function is called. Does nothing unless
+    sys.stderr is a ThreadLog."""
     log = sys.stderr
     if not isinstance(log, ThreadLog):
         return lambda: None
@@ -278,16 +308,18 @@ class Host:
         thread.start()
 
     def run(self, session, message, stop, emit):
-        code = 1
+        code, end_output = 1, None
         try:
             try:
                 payload = json.loads(Path(message["payload"]).read_text(encoding="utf-8-sig"))
                 out = absolute(message["out"])
                 if out != self.data_dir and self.data_dir not in out.parents:
                     raise ValueError("out must be inside the host data directory")
+                out.mkdir(parents=True, exist_ok=True)
+                # From here on this session's output, and that of the threads it starts, goes to its own log.
+                end_output = route_thread_output(out / "live.log")
                 if (out / "tracks").exists() and any((out / "tracks").iterdir()):
                     raise ValueError("out already holds tracks from another run")
-                out.mkdir(parents=True, exist_ok=True)
                 snapshot = payload["pipeline_snapshot"]
                 model, recognizer = self.models.get(snapshot)
                 from app.live.__main__ import recording_options
@@ -315,6 +347,8 @@ class Host:
                 emit(dict(type="error", code="PIPELINE_FAILED", message=str(exc) or repr(exc)))
                 emit(dict(type="status", status="failed", reason=str(exc) or repr(exc)))
         finally:
+            if end_output is not None:
+                end_output()
             with self.lock:
                 self.sessions.pop(session, None)
                 self.runners.pop(session, None)
@@ -403,7 +437,7 @@ def stdin_lines():
 def main_host(args):
     from app.live.__main__ import load_models
 
-    sys.stderr = ThreadLog(sys.stderr)
+    ThreadLog.install(sys.stderr)
     host = Host(args.data_dir, SharedModels(load_models), sampling_scale=args.sampling_scale,
                 buffer_seconds=args.buffer_seconds)
     signal.signal(signal.SIGINT, lambda *_: host.stop_all())

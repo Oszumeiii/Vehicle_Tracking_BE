@@ -310,3 +310,44 @@ def test_a_job_writes_its_output_and_traceback_to_its_own_log(tmp_path, monkeypa
     assert '"decoded_frames": 10' in failed_log and "RuntimeError: decoder crashed" in failed_log
     assert host_log.getvalue() == "host message\n", "other threads still write to the host log"
     host.serve(iter([]))
+
+
+class PrintingRunner:
+    """Prints from its own thread and from a thread it starts, then runs until stopped."""
+
+    def __init__(self, snapshot, out, open_source, emit, model, recognizer, **kwargs):
+        self.source, self.emit = open_source, emit
+
+    def run(self, stop):
+        import sys
+        print(f"session {self.source} running", file=sys.stderr)
+        worker = threading.Thread(target=lambda: print(f"track worker of {self.source}", file=sys.stderr))
+        worker.start()
+        worker.join()
+        self.emit(dict(type="status", status="running"))
+        stop.wait(5)
+        return "stopped"
+
+
+def test_each_session_and_the_threads_it_starts_write_to_its_own_log(tmp_path, monkeypatch):
+    import io
+    import sys
+    from app.live.host import ThreadLog
+    monkeypatch.setattr(sys, "stderr", sys.stderr)  # both restored after the test
+    monkeypatch.setattr(threading.Thread, "start", threading.Thread.start)
+    host_log = io.StringIO()
+    ThreadLog.install(host_log)
+    host = Host(tmp_path, SharedModels(lambda snapshot: (FakeModel(), lambda images: [])), Collect,
+                source_factory=lambda source: source["name"], runner_factory=PrintingRunner)
+    start(host, tmp_path, "a", "camboriu")
+    start(host, tmp_path, "b", "santelmo")
+    wait(lambda: host.emit.of("a", "status") and host.emit.of("b", "status"))
+    print("host message", file=sys.stderr)
+    for session in ("a", "b"):
+        host.command(dict(cmd="stop", session=session))
+    wait(lambda: host.emit.of("a", "exit") and host.emit.of("b", "exit"))
+    for session, name in (("a", "camboriu"), ("b", "santelmo")):
+        log = (tmp_path / "live" / session / "live.log").read_text(encoding="utf-8")
+        assert log == f"session {name} running\ntrack worker of {name}\n"
+    assert host_log.getvalue() == "host message\n", "the host's own thread still writes to the host log"
+    host.serve(iter([]))
