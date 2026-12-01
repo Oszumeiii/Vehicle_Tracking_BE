@@ -280,3 +280,33 @@ def test_clip_commands_reach_the_session_runner(tmp_path):
         host.serve(iter([]))
     finally:
         del FakeRunner.request_clip
+
+
+def test_a_job_writes_its_output_and_traceback_to_its_own_log(tmp_path, monkeypatch):
+    import io
+    import sys
+    import app.recognition.runner as runner
+    from app.live.host import ThreadLog
+    host_log = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", ThreadLog(host_log))
+
+    def fake_execute(payload, models=None, stop=None, throttle=None):
+        print('{"stage": "tracking", "decoded_frames": 10}', file=sys.stderr)
+        if payload.get("fail"):
+            raise RuntimeError("decoder crashed")
+        return {"appearances": [], "statistics": {"decoded_frames": 10}}
+
+    monkeypatch.setattr(runner.RecognitionRunner, "execute", fake_execute)
+    host, _, _ = make_host(tmp_path)
+    ok = job_payload(tmp_path, "job1")
+    failing = job_payload(tmp_path, "job2")
+    failing.write_text(json.dumps({**json.loads(failing.read_text()), "fail": True}))
+    for job, file in (("job1", ok), ("job2", failing)):
+        host.command(dict(cmd="job", job=job, payload=str(file)))
+        wait(lambda: job_events(host, job))
+    print("host message", file=sys.stderr)
+    assert '"decoded_frames": 10' in (ok.parent / "worker.log").read_text(encoding="utf-8")
+    failed_log = (failing.parent / "worker.log").read_text(encoding="utf-8")
+    assert '"decoded_frames": 10' in failed_log and "RuntimeError: decoder crashed" in failed_log
+    assert host_log.getvalue() == "host message\n", "other threads still write to the host log"
+    host.serve(iter([]))
