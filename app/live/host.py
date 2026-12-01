@@ -15,7 +15,8 @@ Commands are JSON lines on stdin:
   {"cmd": "stop_job", "job": ID}
 EOF (or {"cmd": "shutdown"}) stops every session; open tracks are finished first.
 A job runs app.recognition.runner.execute with the shared models and writes
-progress.json / recognition-result.json next to its payload, like the job subprocess;
+progress.json / recognition-result.json next to its payload, and what its thread
+prints to worker.log there, like the job subprocess (see ThreadLog);
 its end is {"type": "exit", "job": ID, "code": 0|1}.
 Events are the single-session JSON lines plus "session": ID, and a final
 {"type": "exit", "session": ID, "code": 0|1} once a session's thread is done.
@@ -37,6 +38,43 @@ import traceback
 from app.live import DEFAULT_MIN_CONFIDENCE
 
 STARTUP_CODES = {"ENVIRONMENT_ERROR", "CUDA_UNAVAILABLE", "CUDA_ERROR", "CHECKPOINT_MISSING", "PIPELINE_FAILED"}
+
+
+class ThreadLog:
+    """sys.stderr of the host (main_host installs it). What an upload job's thread writes
+    (progress, warnings, a traceback) goes to that job's worker.log, where a job subprocess's
+    output goes too; everything else goes to the host's stderr (live/host.log). Threads a job
+    starts itself still write to the host's stderr."""
+
+    def __init__(self, base):
+        self.base, self.local = base, threading.local()
+
+    def _target(self):
+        return getattr(self.local, "stream", None) or self.base
+
+    def write(self, text):
+        return self._target().write(text)
+
+    def flush(self):
+        self._target().flush()
+
+    def __getattr__(self, name):
+        return getattr(self.base, name)
+
+
+def route_thread_output(path):
+    """Send what the calling thread writes to sys.stderr to path (appended, line by line) until
+    the returned function is called. Does nothing unless sys.stderr is a ThreadLog."""
+    log = sys.stderr
+    if not isinstance(log, ThreadLog):
+        return lambda: None
+    stream = open(path, "a", encoding="utf-8", buffering=1)
+    log.local.stream = stream
+
+    def end():
+        log.local.stream = None
+        stream.close()
+    return end
 
 
 def absolute(path):
@@ -295,14 +333,16 @@ class Host:
         thread.start()
 
     def run_job(self, job, message, stop, emit):
-        """One upload job on the shared models; results go to files exactly as the job subprocess writes them."""
+        """One upload job on the shared models; results and log go to files exactly as the job subprocess writes them."""
         from app.recognition.runner import ResultWriter, RecognitionRunner
-        code, folder = 1, None
+        code, folder, end_output = 1, None, None
         try:
             payload_file = absolute(message["payload"])
             if self.data_dir not in payload_file.parents:
                 raise ValueError("payload must be inside the host data directory")
             folder = payload_file.parent
+            # From here on this thread's output, a traceback included, goes to the job's own log.
+            end_output = route_thread_output(folder / "worker.log")
             payload = json.loads(payload_file.read_text(encoding="utf-8"))
             if absolute(payload["output_dir"]) != folder:
                 raise ValueError("output_dir must be the payload's folder")
@@ -318,6 +358,8 @@ class Host:
                 except OSError:
                     traceback.print_exc()
         finally:
+            if end_output is not None:
+                end_output()
             with self.lock:
                 self.jobs.pop(job, None)
             emit(dict(type="exit", code=code))
@@ -361,6 +403,7 @@ def stdin_lines():
 def main_host(args):
     from app.live.__main__ import load_models
 
+    sys.stderr = ThreadLog(sys.stderr)
     host = Host(args.data_dir, SharedModels(load_models), sampling_scale=args.sampling_scale,
                 buffer_seconds=args.buffer_seconds)
     signal.signal(signal.SIGINT, lambda *_: host.stop_all())

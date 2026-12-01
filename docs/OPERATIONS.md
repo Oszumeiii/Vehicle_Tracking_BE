@@ -115,7 +115,7 @@ npm run job -- --id JOB_ID
 
 Poll `GET /api/v2/recognition-jobs/{id}` khoảng 2 giây một lần. Giai đoạn gồm `validating`, `detection_tracking`, `recognition` khi có chạy OCR, `persisting`, sau đó `complete` hoặc `failed`. `succeeded` có thể có không kết quả; không đồng nghĩa OCR đúng. Video chỉ tạo appearance cho track có đủ 5 frame hợp lệ.
 
-Job lỗi trả `error_code` và thông báo an toàn. Chi tiết phía server nằm trong `PLATE_DATA_DIR/recognition/{job_id}/worker.log`. Job video chạy trong shared host (khi `PLATE_LIVE_MAX_SESSIONS` lớn hơn 1) chỉ ghi vào file đó một dòng trỏ sang `PLATE_DATA_DIR/live/host.log`; log chi tiết nằm trong `host.log`. Log, JSON nội bộ và đường dẫn checkpoint không được public qua HTTP. Kiểm tra đồng thời console API/worker khi lỗi xảy ra trước khi tạo thư mục job.
+Job lỗi trả `error_code` và thông báo an toàn. Chi tiết phía server nằm trong `PLATE_DATA_DIR/recognition/{job_id}/worker.log`. Job video chạy trong shared host (khi `PLATE_LIVE_MAX_SESSIONS` lớn hơn 1) cũng ghi tiến độ, cảnh báo và traceback của nó vào file này, sau dòng `[host] …`; `PLATE_DATA_DIR/live/host.log` chỉ còn log của chính host (nạp model, phiên live). Log, JSON nội bộ và đường dẫn checkpoint không được public qua HTTP. Kiểm tra đồng thời console API/worker khi lỗi xảy ra trước khi tạo thư mục job.
 
 - `ENVIRONMENT_ERROR`: kiểm tra Python, dependency và cấu hình môi trường.
 - `CHECKPOINT_MISSING`: file/checksum checkpoint hoặc source khác snapshot lúc tạo job. Không sửa snapshot trong DB; tạo job mới sau khi hoàn tất cấu hình.

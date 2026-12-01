@@ -30,8 +30,9 @@ export function hostRunner(host: SharedLiveHost, stopSeconds = 30): Runner {
     checkInterrupted(options);
     const log = createWriteStream(path.join(folder, 'worker.log'), { flags: 'a' });
     log.on('error', () => {});
+    // The host appends this job's output below; its own messages stay in live/host.log.
     log.write(
-      `[host] runs inside the shared live process; its log is ${path.join('live', 'host.log')}\n`,
+      `[host] runs inside the shared live process; the job's output follows (host log: ${path.join('live', 'host.log')})\n`,
     );
     const run = host.runJob(options.python, job.id, input, job.pipeline_snapshot);
     let timedOut = false;

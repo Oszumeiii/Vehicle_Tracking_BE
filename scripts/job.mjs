@@ -123,12 +123,13 @@ This command only reads data; it does not create, stop or delete jobs.`);
       console.log('Keyframes and crops are written after tracking has read the whole video.');
       const log = await readFile(paths['Job log'], 'utf8').catch(() => '');
       if (log) console.log(`\nRecent job log:\n${tail(log)}`);
-      // A job run inside the shared live host writes one line here; its output is in host.log.
+      // A job run inside the shared live host logs here too; the host's own messages (model
+      // loading, live sessions) are in host.log.
       if (log.includes('[host]')) {
         const hostLog = join(root, 'live', 'host.log');
         const older = join(root, 'live', 'host.old.log');
         console.log(
-          `Shared host log: ${hostLog}${(await exists(hostLog)) ? '' : ' (file not found)'}`,
+          `Host log (model loading, live sessions): ${hostLog}${(await exists(hostLog)) ? '' : ' (file not found)'}`,
         );
         if (await exists(older)) console.log(`Older host log: ${older}`);
       }
