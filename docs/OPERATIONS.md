@@ -109,13 +109,18 @@ npm run job -- --open --watch
 npm run job -- --video "camboriu" --watch
 npm run job -- --list
 npm run job -- --id JOB_ID
+npm run job -- --session
+npm run job -- --session "Pizza Hot" --open --watch
+npm run job -- --session "Pizza Hot" --list
 ```
 
 `--watch` giữ nguyên job đã chọn, cập nhật mỗi 2 giây và dừng khi job kết thúc; Ctrl+C chỉ thoát theo dõi, không dừng xử lý. Nếu một video có nhiều job, dùng `--video "tên video" --list` rồi chọn ID. Frame và crop chỉ được ghi sau khi tracking đọc hết video; đường dẫn chưa có được đánh dấu. `--open` mở đúng thư mục job trong trình quản lý file.
 
+`--session` làm tương tự cho phiên camera live: phiên mới nhất, hoặc phiên mới nhất của camera có tên chứa đoạn chữ đã gõ (hay đúng mã phiên). Lệnh in thư mục `data/live/{session_id}`, cấu hình (`payload.json`), log của phiên (`live.log`), bản ghi hình (`record`), số xe và 10 xe gần nhất kèm thư mục job của từng xe trong `data/recognition`. Với `--watch`, lệnh in thêm từng xe mới và dòng log mới cho tới khi phiên kết thúc.
+
 Poll `GET /api/v2/recognition-jobs/{id}` khoảng 2 giây một lần. Giai đoạn gồm `validating`, `detection_tracking`, `recognition` khi có chạy OCR, `persisting`, sau đó `complete` hoặc `failed`. `succeeded` có thể có không kết quả; không đồng nghĩa OCR đúng. Video chỉ tạo appearance cho track có đủ 5 frame hợp lệ.
 
-Job lỗi trả `error_code` và thông báo an toàn. Chi tiết phía server nằm trong `PLATE_DATA_DIR/recognition/{job_id}/worker.log`. Job video chạy trong shared host (khi `PLATE_LIVE_MAX_SESSIONS` lớn hơn 1) cũng ghi tiến độ, cảnh báo và traceback của nó vào file này, sau dòng `[host] …`; `PLATE_DATA_DIR/live/host.log` chỉ còn log của chính host (nạp model, phiên live). Log, JSON nội bộ và đường dẫn checkpoint không được public qua HTTP. Kiểm tra đồng thời console API/worker khi lỗi xảy ra trước khi tạo thư mục job.
+Job lỗi trả `error_code` và thông báo an toàn. Chi tiết phía server nằm trong `PLATE_DATA_DIR/recognition/{job_id}/worker.log`. Job video chạy trong shared host (khi `PLATE_LIVE_MAX_SESSIONS` lớn hơn 1) cũng ghi tiến độ, cảnh báo và traceback của nó vào file này, sau dòng `[host] …`; `PLATE_DATA_DIR/live/host.log` chỉ còn log của chính host (nạp model). Log, JSON nội bộ và đường dẫn checkpoint không được public qua HTTP. Kiểm tra đồng thời console API/worker khi lỗi xảy ra trước khi tạo thư mục job.
 
 - `ENVIRONMENT_ERROR`: kiểm tra Python, dependency và cấu hình môi trường.
 - `CHECKPOINT_MISSING`: file/checksum checkpoint hoặc source khác snapshot lúc tạo job. Không sửa snapshot trong DB; tạo job mới sau khi hoàn tất cấu hình.
@@ -124,7 +129,7 @@ Job lỗi trả `error_code` và thông báo an toàn. Chi tiết phía server n
 - `WORKER_INTERRUPTED`: worker dừng trước khi hoàn tất.
 - `RESULT_INVALID`: đầu ra không đáp ứng hợp đồng; xem log và adapter.
 
-Phiên live lỗi có `error_code` trên `GET /api/v2/live-sessions/{id}`. Chi tiết nằm ở `PLATE_DATA_DIR/live/{session_id}/live.log` và `GET /api/v2/live-sessions/{id}/events`. Khi `PLATE_LIVE_MAX_SESSIONS` lớn hơn 1, các phiên chạy chung một host: traceback và log chẩn đoán của host nằm ở `PLATE_DATA_DIR/live/host.log`. File này được giữ qua các lần host khởi động lại; nếu lúc host khởi động file đã quá 10 MB, nó được đổi tên thành `host.old.log` (chỉ giữ một bản cũ). Host thoát bất thường thì mọi phiên trong đó cùng chuyển `failed`/`LIVE_PROCESS_EXITED`.
+Phiên live lỗi có `error_code` trên `GET /api/v2/live-sessions/{id}`. Chi tiết nằm ở `PLATE_DATA_DIR/live/{session_id}/live.log` và `GET /api/v2/live-sessions/{id}/events`. `live.log` có các lần đổi trạng thái và lỗi của phiên (mỗi dòng một sự kiện JSON) cùng những gì phiên in ra, như traceback và cảnh báo. Điều này đúng cả khi `PLATE_LIVE_MAX_SESSIONS` lớn hơn 1 và các phiên chạy chung một host. Từng xe và thống kê không ghi vào đây mà nằm trong database. Log của chính host (khởi động, nạp model, luồng GPU dùng chung) nằm ở `PLATE_DATA_DIR/live/host.log`. File này được giữ qua các lần host khởi động lại; nếu lúc host khởi động file đã quá 10 MB, nó được đổi tên thành `host.old.log` (chỉ giữ một bản cũ). Host thoát bất thường thì mọi phiên trong đó cùng chuyển `failed`/`LIVE_PROCESS_EXITED`.
 
 - `STREAM_FAILED`: kết nối lại thất bại quá số lần cho phép.
 - `LIVE_PROCESS_EXITED`: tiến trình live thoát bất thường.
