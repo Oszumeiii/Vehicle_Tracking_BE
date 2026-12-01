@@ -100,9 +100,22 @@ Tài khoản Admin thấy một dải cảnh báo ở đầu mọi trang khi `GE
 
 ## Theo dõi và chạy lại
 
+Trên máy backend, `npm run job` cho biết job upload mới nhất: tên video, ID, trạng thái, tiến độ, đường dẫn thư mục và log gần nhất. Không cần tìm thủ công trong `data/recognition`: ngoài job upload, thư mục này còn có một thư mục cho mỗi track của camera live. Lệnh dùng `.env` và chỉ đọc dữ liệu:
+
+```powershell
+npm run job
+npm run job -- --watch
+npm run job -- --open --watch
+npm run job -- --video "camboriu" --watch
+npm run job -- --list
+npm run job -- --id JOB_ID
+```
+
+`--watch` giữ nguyên job đã chọn, cập nhật mỗi 2 giây và dừng khi job kết thúc; Ctrl+C chỉ thoát theo dõi, không dừng xử lý. Nếu một video có nhiều job, dùng `--video "tên video" --list` rồi chọn ID. Frame và crop chỉ được ghi sau khi tracking đọc hết video; đường dẫn chưa có được đánh dấu. `--open` mở đúng thư mục job trong trình quản lý file.
+
 Poll `GET /api/v2/recognition-jobs/{id}` khoảng 2 giây một lần. Giai đoạn gồm `validating`, `detection_tracking`, `recognition` khi có chạy OCR, `persisting`, sau đó `complete` hoặc `failed`. `succeeded` có thể có không kết quả; không đồng nghĩa OCR đúng. Video chỉ tạo appearance cho track có đủ 5 frame hợp lệ.
 
-Job lỗi trả `error_code` và thông báo an toàn. Chi tiết phía server nằm trong `PLATE_DATA_DIR/recognition/{job_id}/worker.log`. Log, JSON nội bộ và đường dẫn checkpoint không được public qua HTTP. Kiểm tra đồng thời console API/worker khi lỗi xảy ra trước khi tạo thư mục job.
+Job lỗi trả `error_code` và thông báo an toàn. Chi tiết phía server nằm trong `PLATE_DATA_DIR/recognition/{job_id}/worker.log`. Job video chạy trong shared host (khi `PLATE_LIVE_MAX_SESSIONS` lớn hơn 1) chỉ ghi vào file đó một dòng trỏ sang `PLATE_DATA_DIR/live/host.log`; log chi tiết nằm trong `host.log`. Log, JSON nội bộ và đường dẫn checkpoint không được public qua HTTP. Kiểm tra đồng thời console API/worker khi lỗi xảy ra trước khi tạo thư mục job.
 
 - `ENVIRONMENT_ERROR`: kiểm tra Python, dependency và cấu hình môi trường.
 - `CHECKPOINT_MISSING`: file/checksum checkpoint hoặc source khác snapshot lúc tạo job. Không sửa snapshot trong DB; tạo job mới sau khi hoàn tất cấu hình.
@@ -111,7 +124,7 @@ Job lỗi trả `error_code` và thông báo an toàn. Chi tiết phía server n
 - `WORKER_INTERRUPTED`: worker dừng trước khi hoàn tất.
 - `RESULT_INVALID`: đầu ra không đáp ứng hợp đồng; xem log và adapter.
 
-Phiên live lỗi có `error_code` trên `GET /api/v2/live-sessions/{id}`. Chi tiết nằm ở `PLATE_DATA_DIR/live/{session_id}/live.log` và `GET /api/v2/live-sessions/{id}/events`. Khi `PLATE_LIVE_MAX_SESSIONS` lớn hơn 1, các phiên chạy chung một host: traceback và log chẩn đoán của host nằm ở `PLATE_DATA_DIR/live/host.log`. Host thoát bất thường thì mọi phiên trong đó cùng chuyển `failed`/`LIVE_PROCESS_EXITED`.
+Phiên live lỗi có `error_code` trên `GET /api/v2/live-sessions/{id}`. Chi tiết nằm ở `PLATE_DATA_DIR/live/{session_id}/live.log` và `GET /api/v2/live-sessions/{id}/events`. Khi `PLATE_LIVE_MAX_SESSIONS` lớn hơn 1, các phiên chạy chung một host: traceback và log chẩn đoán của host nằm ở `PLATE_DATA_DIR/live/host.log`. File này được giữ qua các lần host khởi động lại; nếu lúc host khởi động file đã quá 10 MB, nó được đổi tên thành `host.old.log` (chỉ giữ một bản cũ). Host thoát bất thường thì mọi phiên trong đó cùng chuyển `failed`/`LIVE_PROCESS_EXITED`.
 
 - `STREAM_FAILED`: kết nối lại thất bại quá số lần cho phép.
 - `LIVE_PROCESS_EXITED`: tiến trình live thoát bất thường.

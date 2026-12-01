@@ -1,4 +1,5 @@
 import { recordMinutes } from './clips';
+import type { Dirent } from 'node:fs';
 import { readdir, rm, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import { auditRetentionDays } from '../audit/audit';
@@ -231,7 +232,11 @@ export class Retention {
         }
     }
     const live = safeStorage(this.options.dataDir, 'live');
-    const sessions = await readdir(live).catch(() => [] as string[]);
+    // Session folders only: files such as host.log (the shared host's log, kept across its
+    // runs) are not a session's leftovers.
+    const sessions = (await readdir(live, { withFileTypes: true }).catch(() => [] as Dirent[]))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
     const existing = new Set(
       sessions.length
         ? (

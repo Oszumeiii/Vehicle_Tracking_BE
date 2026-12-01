@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { after, before, test } from 'node:test';
 import { SharedLiveHost } from '../src/live/host';
-import { Fake, fakeChild } from './live-fixtures';
+import { Fake, fakeChild, until } from './live-fixtures';
 
 let dataDir: string;
 before(async () => {
@@ -187,4 +187,39 @@ test('a job ends with null when the host dies, and stopIdle ends a warm host at 
   assert.ok(ended(hosts[1].child), 'a warm idle host is ended at once');
   hosts[1].child.exit(0);
   await stopping;
+});
+
+test('host.log is kept across host runs and moved to host.old.log at a start once large', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'live-host-log-'));
+  try {
+    const log = join(dir, 'live', 'host.log');
+    const old = join(dir, 'live', 'host.old.log');
+    const earlier = 'earlier run\n'.repeat(10); // 120 bytes, past the 100-byte limit below
+    await mkdir(join(dir, 'live'), { recursive: true });
+    await writeFile(log, earlier);
+    const { hosts, spawn } = fakeHosts();
+    const shared = new SharedLiveHost(spawn, dir, 1, 0, 100);
+    const first = shared.runJob('python', 'job1', join(dir, 'in.json'), snapshot('joint'));
+    await tick();
+    assert.equal(await readFile(old, 'utf8'), earlier, 'the large log was moved aside');
+    hosts[0].child.line({ type: 'exit', job: 'job1', code: 0 });
+    assert.equal(await first.exit, 0);
+    hosts[0].child.exit(0);
+    const second = shared.runJob('python', 'job2', join(dir, 'in.json'), snapshot('joint'));
+    await tick();
+    assert.equal(hosts.length, 2, 'a new host for the second job');
+    hosts[1].child.line({ type: 'exit', job: 'job2', code: 0 });
+    assert.equal(await second.exit, 0);
+    hosts[1].child.exit(0);
+    await shared.stopIdle();
+    const text = await until(
+      () => readFile(log, 'utf8'),
+      (value) => value.includes('"job":"job2"'),
+      'the second run in host.log',
+    );
+    assert.ok(text.includes('"job":"job1"'), 'a small log is appended to, not replaced');
+    assert.equal(await readFile(old, 'utf8'), earlier);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
