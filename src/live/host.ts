@@ -1,7 +1,7 @@
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { createWriteStream, readFileSync, WriteStream } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rename, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import { createInterface } from 'node:readline';
 import { PassThrough } from 'node:stream';
@@ -31,6 +31,9 @@ export interface HostJob {
   exit: Promise<number | null>;
   stop(): void;
 }
+
+/** live/host.log outlives the host; a host that starts with it past this size moves it to host.old.log. */
+export const HOST_LOG_ROTATE_BYTES = 10 * 1024 * 1024;
 
 const argument = (args: string[], name: string) => {
   const index = args.indexOf(name);
@@ -96,6 +99,7 @@ export class SharedLiveHost {
     private dataDir: string,
     private samplingScale = 1,
     private idleSeconds = 0,
+    private logRotateBytes = HOST_LOG_ROTATE_BYTES,
   ) {}
 
   /** Sessions currently inside the host. */
@@ -221,7 +225,12 @@ export class SharedLiveHost {
   private async startHost(python: string) {
     const folder = path.join(this.dataDir, 'live');
     await mkdir(folder, { recursive: true });
-    const log = createWriteStream(path.join(folder, 'host.log'), { flags: 'a' });
+    // Upload jobs run here log only to this file, so it is kept across host runs; one older
+    // file bounds its size. The previous host has ended its stream by now.
+    const file = path.join(folder, 'host.log');
+    if (((await stat(file).catch(() => null))?.size ?? 0) >= this.logRotateBytes)
+      await rename(file, path.join(folder, 'host.old.log')).catch(() => {});
+    const log = createWriteStream(file, { flags: 'a' });
     log.on('error', () => {});
     const host = this.spawnProcess(python, [
       '-m',

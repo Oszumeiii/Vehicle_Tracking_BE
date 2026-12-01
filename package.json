@@ -11,6 +11,7 @@
     "start": "node dist/src/main.js",
     "start:dev": "ts-node src/main.ts",
     "worker": "node dist/src/worker.js",
+    "job": "node scripts/job.mjs",
     "db:migrate": "node dist/src/cli.js migrate",
     "admin:create": "node dist/src/cli.js create-admin",
     "cloud:check": "node dist/src/cli.js cloud-check",

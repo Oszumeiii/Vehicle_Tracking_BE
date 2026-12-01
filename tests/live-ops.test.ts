@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, mkdir, readFile, utimes } from 'node:fs/promises';
+import { access, mkdir, readFile, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import request from 'supertest';
@@ -185,9 +185,18 @@ test('retention prunes keyframes, deletes old tracks, keeps reviewed or alerted 
   await mkdir(orphan, { recursive: true });
   const hourAgo = new Date(Date.now() - 2 * 3600_000);
   await utimes(orphan, hourAgo, hourAgo);
+  // A folder of a deleted session goes; the shared host's log beside it is not a session.
+  const orphanSession = join(dataDir, 'live', 'e'.repeat(32));
+  await mkdir(orphanSession, { recursive: true });
+  await utimes(orphanSession, hourAgo, hourAgo);
+  const hostLog = join(dataDir, 'live', 'host.log');
+  await writeFile(hostLog, 'job log\n');
+  await utimes(hostLog, hourAgo, hourAgo);
   const swept = await retention.sweep();
   assert.equal(swept.deleted, 1);
-  assert.equal(swept.orphans, 1);
+  assert.equal(swept.orphans, 2);
+  assert.ok(!(await exists(orphanSession)));
+  assert.equal(await readFile(hostLog, 'utf8'), 'job log\n');
   const left = (
     await db().query('SELECT id FROM recognition_jobs WHERE live_session_id=$1 ORDER BY id', [
       session.id,
