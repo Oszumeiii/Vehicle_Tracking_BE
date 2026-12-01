@@ -742,7 +742,7 @@ test('message text: Vietnamese, local time, map and link; test messages name the
       },
       plain,
     ),
-    /\nMáy đọc ra WAT9480, nhưng cũng có thể là WAT5495 \(model cân nhắc 35%\)\n/,
+    /\nMáy đọc ra WAT9480, nhưng cũng có thể là WAT5495 \(model cũng cân nhắc biển này\)\n/,
   );
   assert.match(
     alertText(

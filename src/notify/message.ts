@@ -74,7 +74,7 @@ function matchLine(payload: AlertPayload) {
   if (payload.match_reason === 'alternative' && typeof payload.match_probability === 'number')
     return (
       `Máy đọc ra ${payload.plate}, nhưng cũng có thể là ${payload.watch_plate} ` +
-      `(model cân nhắc ${Math.round(payload.match_probability * 100)}%)`
+      '(model cũng cân nhắc biển này)'
     );
   if (!payload.distance) return null;
   if (payload.match_reason === 'same')
