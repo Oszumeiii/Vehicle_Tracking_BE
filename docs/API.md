@@ -92,7 +92,13 @@ Job Kaggle joint-frame lưu `recognition_method=joint_multiframe`, `agreement_co
     - `exact`: biển cần tìm (gộp cả dạng biển cũ/Mercosul), gồm `reads` (0 nếu chưa thấy), `last_seen`, `result_id`, `primary_detection_id`;
     - `variants[]`: các cách đọc khác. Cách đọc của model (`source: "model"`, kèm `probability`) đứng trước, rồi cách đọc theo bảng 15 cặp (`source: "lookalike"`, cặp nhầm nhiều nhất trước). Mỗi mục có `plate`, `changes`, `rank`, `reads`, `last_seen`, `result_id`, `primary_detection_id`;
     - `spellings`: mọi cách viết đã tra, cả hai dạng biển, để giao diện nhận ra ngay biển mới đến realtime;
-    - `pairs`: bảng 15 cặp (`pair`, `rank`, `icpr`, `camera`).
+    - `pairs`: bảng 15 cặp (`pair`, `rank`, `icpr`, `camera`);
+    - `reading` (chỉ khi có `result_id`): model chắc đến đâu ở từng ký tự của lượt đọc đó, `null` với lượt đọc trước 03/12/2026 (chưa chấm từng ký tự):
+      - `plate`: biển model đã đọc, gốc của các ứng viên;
+      - `scores`: xác suất từng ký tự của `plate`, theo thứ tự;
+      - `positions`: các ký tự dưới 90% (tối đa 3, kém chắc nhất), theo thứ tự trên biển. Mỗi mục có `index` (0 = ký tự đầu) và `options`: tối đa 3 ký tự có khả năng nhất (`char`, `probability`), luôn có ký tự đã đọc. `[]` khi mọi ký tự đều chắc;
+    - `candidates` (**ứng viên biển mờ**): mọi tổ hợp các lựa chọn của những ký tự chưa chắc, các ký tự khác giữ như đã đọc, khả năng cao trước. `probability` là tích xác suất các ký tự (hai dạng biển cũ/Mercosul của một xe được cộng chung). 1–2 ký tự chưa chắc thì liệt kê hết (3 hoặc 9), 3 ký tự thì 10 tổ hợp có khả năng nhất trong 27. Mỗi mục có `plate`, `probability`, `changes` và lượt đọc trong phạm vi như `variants` (`reads`, `last_seen`, `result_id`, `primary_detection_id`, `start_seconds`). Ứng viên không đưa vào `spellings`;
+    - `candidate_total`: số tổ hợp trước khi lấy 10 (27 khi có 3 ký tự chưa chắc).
   - Chỉ tính kết quả user được xem; bỏ kết quả đã duyệt là `rejected` hoặc `unreadable`. Không có `job_id` thì video upload chỉ tính lần xử lý mới nhất.
   - Nhật ký ghi `results.search` (`match: "similar"`) một lần cho mỗi biển và mỗi user trong 10 phút, vì trang tải lại khi có biển mới.
 - `GET /api/v2/plates/{plate}/journey`: **hành trình** của một biển qua các camera live và các video upload đã khai thời điểm quay, query `match` (`exact` | `fuzzy` | `similar`), `sources` (`all` mặc định | `live` | `upload`), `captured_from`, `captured_to`, `limit` (1–1000, mặc định 500).
