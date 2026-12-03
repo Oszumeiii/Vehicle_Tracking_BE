@@ -152,6 +152,72 @@ def test_decode_track_lists_the_readings_the_beam_weighed():
     assert [candidate["text"] for candidate in constrained[:2]] == ["ABC1234", "ABC1236"]
 
 
+def _plate_logits(text, peak=8.0):
+    """Logits spelling ``text`` (blank, char, blank, ...) and the time of each character."""
+    sequence = [0] + sum(([c, 0] for c in _chars(text)), [])
+    logits = torch.full((len(sequence), 37), -peak)
+    for time, index in enumerate(sequence):
+        logits[time, index] = peak
+    return logits, [1 + 2 * i for i in range(len(text))]
+
+
+def test_a_clear_plate_has_no_unsure_position():
+    logits, _ = _plate_logits("ABC1D23")
+    scores, positions = CTCDecoder.position_scores(torch.log_softmax(logits, -1).numpy(), "ABC1D23")
+    assert len(scores) == 7 and min(scores) > 0.99
+    assert positions == []
+
+
+def test_an_unsure_character_lists_its_three_most_likely_options():
+    logits, times = _plate_logits("ABC1234")
+    logits[times[6], _chars("6")[0]] = 7.0  # the last digit: 4 (e^8) or 6 (e^7)
+    lp = torch.log_softmax(logits, -1)
+    result = CTCDecoder.decode_track(lp, "beam_filter", 8)
+    assert result["plate_text"] == "ABC1234"
+    assert result["character_scores"][6] == pytest.approx(0.731, abs=0.01)
+    [position] = result["positions"]
+    assert position["index"] == 6
+    options = position["options"]
+    assert [option["char"] for option in options[:2]] == ["4", "6"]
+    assert options[0]["probability"] == pytest.approx(0.731, abs=0.01)
+    assert options[1]["probability"] == pytest.approx(0.269, abs=0.01)
+    assert len(options) == 3 and all(option["char"].isdigit() for option in options)
+
+
+def test_plate_positions_only_offer_characters_of_their_kind():
+    logits, times = _plate_logits("ABC1234")
+    logits[times[1], _chars("8")[0]] = 9.0  # a digit where the plate needs a letter (B)
+    scores, positions = CTCDecoder.position_scores(torch.log_softmax(logits, -1).numpy(), "ABC1234")
+    assert scores[1] > 0.99 and positions == []
+
+
+def test_at_most_three_positions_the_least_sure_in_plate_order():
+    logits, times = _plate_logits("ABC1234")
+    for position, rival, value in ((0, "R", 7.5), (2, "G", 7.0), (4, "7", 6.5), (6, "9", 6.0)):
+        logits[times[position], _chars(rival)[0]] = value
+    scores, positions = CTCDecoder.position_scores(torch.log_softmax(logits, -1).numpy(), "ABC1234")
+    assert sum(score < 0.9 for score in scores) == 4
+    # 6 (p 0.88, rival 6.0) is the surest of the four unsure ones and is left out.
+    assert [position["index"] for position in positions] == [0, 2, 4]
+    for position in positions:
+        assert "ABC1234"[position["index"]] in [option["char"] for option in position["options"]]
+
+
+def test_one_or_two_unsure_positions_list_only_those():
+    logits, times = _plate_logits("ABC1D23")
+    logits[times[3], _chars("7")[0]] = 7.5
+    logits[times[4], _chars("0")[0]] = 7.5  # the fifth may be a digit too (old format)
+    _, positions = CTCDecoder.position_scores(torch.log_softmax(logits, -1).numpy(), "ABC1D23")
+    assert [position["index"] for position in positions] == [3, 4]
+    assert positions[1]["options"][1]["char"] == "0"
+
+
+def test_no_positions_without_a_reading_or_frames_to_spell_it():
+    lp = torch.log_softmax(torch.zeros((3, 37)), -1).numpy()
+    assert CTCDecoder.position_scores(lp, "") == (None, [])
+    assert CTCDecoder.position_scores(lp, "ABC1234") == (None, [])
+
+
 def test_listing_candidates_leaves_the_chosen_reading_as_the_searches_pick_it():
     generator = torch.Generator().manual_seed(7)
     for _ in range(25):
@@ -207,7 +273,10 @@ def test_checkpoint_load_is_safe_strict_and_forward_has_no_invented_confidence(s
                         for index in range(5)])
     assert calls == [{"map_location": "cpu", "weights_only": True}]
     assert result["raw_text"] == "A"  # forced synthetic head; not a real OCR accuracy assertion.
-    assert result["ocr_score"] is None and result["character_scores"] is None
+    # No overall score; each character's probability comes from the CTC posteriors.
+    assert result["ocr_score"] is None
+    assert len(result["character_scores"]) == 1 and 0 < result["character_scores"][0] <= 1
+    assert "character_scores" not in result["decoding"]
     assert result["frame_weights"] == pytest.approx([0.2] * 5)
     assert result["decoding"]["decoder"] == "greedy" and result["decoding"]["format_valid"] is False
     assert result["decoding"]["use_tta"] is False

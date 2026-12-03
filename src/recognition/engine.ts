@@ -8,6 +8,7 @@ import { Database } from '../database/database';
 import { fusePredictions, normalizePlate } from './fusion';
 import { sha256 } from './registry';
 import { restoreLocal } from '../media/cloud';
+import { validPositions } from '../results/position-candidates';
 
 type Row = Record<string, any>;
 export interface WorkerOptions {
@@ -366,8 +367,9 @@ const DECODING_KEYS = [
   'beam_log_score',
   'beam_confidence_proxy',
 ];
-// Readings of pipelines from before alternatives were kept have no candidates.
-const OPTIONAL_DECODING_KEYS = ['candidates'];
+// Readings of pipelines from before alternatives were kept have no candidates; readings from
+// before plate positions were scored have no positions.
+const OPTIONAL_DECODING_KEYS = ['candidates', 'positions'];
 
 function validateDecoding(decoding: any, rawText: string) {
   const nullableFinite = (value: any) => value === null || finite(value);
@@ -379,6 +381,7 @@ function validateDecoding(decoding: any, rawText: string) {
     ) ||
     DECODING_KEYS.some((key) => !(key in decoding)) ||
     ('candidates' in decoding && !validCandidates(decoding.candidates, rawText)) ||
+    ('positions' in decoding && !validPositions(decoding.positions, rawText)) ||
     !DECODERS.includes(decoding.decoder) ||
     !Number.isInteger(decoding.beam_width) ||
     decoding.beam_width < 1 ||

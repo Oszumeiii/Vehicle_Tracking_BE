@@ -13,6 +13,12 @@ from app.recognition.icpr_model import Config
 DECODERS = ("greedy", "beam_plain", "beam_filter", "beam_constrained")
 # Readings kept per decoded track: the chosen one and up to four alternatives.
 MAX_CANDIDATES = 5
+# Plate positions: a read character below this probability is not sure; at most MAX_UNCERTAIN
+# of them (the least sure) list their OPTIONS_PER_POSITION most likely characters, so a blurry
+# plate gives at most 3 x 3 x 3 = 27 candidate plates (see position_scores).
+UNCERTAIN_BELOW = 0.9
+MAX_UNCERTAIN = 3
+OPTIONS_PER_POSITION = 3
 
 _PLATE_OLD_PAT = re.compile(r"^[A-Z]{3}[0-9]{4}$")
 _PLATE_MERCOSUL_PAT = re.compile(r"^[A-Z]{3}[0-9][A-Z][0-9]{2}$")
@@ -217,10 +223,89 @@ class CTCDecoder:
                 candidates = CTCDecoder.candidates(finals, text)
         proxy = (math.exp(score / len(text))
                  if score is not None and math.isfinite(score) and score <= 0 and text else None)
+        character_scores, positions = CTCDecoder.position_scores(lp.numpy(), text)
         return dict(plate_text=text, greedy_text=greedy, format_valid=CTCDecoder.is_valid_plate_format(text),
                     greedy_symbol_confidence=confidence, beam_log_score=score,
                     beam_confidence_proxy=proxy, decoder=decoder, beam_width=beam_width,
-                    candidates=candidates)
+                    candidates=candidates, positions=positions, character_scores=character_scores)
+
+    @staticmethod
+    def align(log_probs_np, labels):
+        """Frames of each label on the best CTC path that spells exactly ``labels`` (Viterbi
+        forced alignment), or None when the frames are too few to spell it."""
+        T = log_probs_np.shape[0]
+        S = 2 * len(labels) + 1
+        ext = np.zeros(S, dtype=np.int64)
+        ext[1::2] = labels
+        NEG = -1e30
+        # A state may also come from two back: a character after a blank, unless it repeats.
+        skip = np.zeros(S, dtype=bool)
+        skip[3::2] = ext[3::2] != ext[1:-2:2]
+        dp = np.full(S, NEG)
+        dp[0] = log_probs_np[0, 0]
+        if S > 1:
+            dp[1] = log_probs_np[0, ext[1]]
+        back = np.zeros((T, S), dtype=np.int8)
+        for t in range(1, T):
+            one = np.concatenate(([NEG], dp[:-1]))
+            two = np.where(skip, np.concatenate(([NEG, NEG], dp[:-2])), NEG)
+            stacked = np.stack((dp, one, two))
+            back[t] = stacked.argmax(0)
+            dp = stacked.max(0) + log_probs_np[t, ext]
+        ends = [S - 1] + ([S - 2] if S > 1 else [])
+        state = max(ends, key=lambda s: dp[s])
+        if dp[state] <= NEG / 2:
+            return None
+        frames = [[] for _ in labels]
+        for t in range(T - 1, -1, -1):
+            if state % 2:
+                frames[state // 2].append(t)
+            state -= int(back[t, state]) if t else 0
+        return [sorted(f) for f in frames] if all(frames) else None
+
+    @staticmethod
+    def position_scores(log_probs_np, text, idx2char=Config.IDX2CHAR):
+        """How sure the model is of each character of ``text``, and the alternatives of the
+        least sure ones.
+
+        Each character's distribution is the mean posterior of the frames that emit it on the
+        best path spelling ``text``, without blank, over the characters its position may hold
+        (letters / digits of LLLDADD when ``text`` is a plate). Returns (scores, positions):
+        scores[i] is the probability of text[i]; positions lists, for at most MAX_UNCERTAIN
+        characters under UNCERTAIN_BELOW (the least sure, in plate order), the
+        OPTIONS_PER_POSITION most likely characters with their probabilities, text[i] always
+        among them. (None, []) without a reading or when it cannot be aligned.
+        """
+        char2idx = {char: index for index, char in idx2char.items()}
+        if not text or any(char not in char2idx for char in text):
+            return None, []
+        labels = [char2idx[char] for char in text]
+        frames = CTCDecoder.align(log_probs_np, labels)
+        if frames is None:
+            return None, []
+        plate = CTCDecoder.is_valid_plate_format(text)
+        classes = Config.PLATE_POSITION_CLASSES if plate and len(text) == len(Config.PLATE_POSITION_CLASSES) else None
+        scores, options = [], []
+        for position, (label, rows) in enumerate(zip(labels, frames)):
+            probs = np.exp(log_probs_np[rows]).mean(0)
+            probs[0] = 0.0
+            if classes:
+                for index, char in idx2char.items():
+                    if index < len(probs) and not CTCDecoder._char_in_class(char, classes[position]):
+                        probs[index] = 0.0
+            total = float(probs.sum())
+            if total <= 0 or not math.isfinite(total):
+                return None, []
+            probs = probs / total
+            top = [int(i) for i in np.argsort(-probs)[:OPTIONS_PER_POSITION]]
+            if label not in top:
+                top[-1] = label
+            top.sort(key=lambda i: -probs[i])
+            scores.append(round(float(probs[label]), 4))
+            options.append([dict(char=idx2char[i], probability=round(float(probs[i]), 4)) for i in top])
+        unsure = sorted((i for i, score in enumerate(scores) if score < UNCERTAIN_BELOW),
+                        key=lambda i: scores[i])[:MAX_UNCERTAIN]
+        return scores, [dict(index=i, options=options[i]) for i in sorted(unsure)]
 
     @staticmethod
     def _log_sum_exp(a, b):
