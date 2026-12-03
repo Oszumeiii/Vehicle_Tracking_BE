@@ -58,6 +58,8 @@ export async function writeTrack(
     confidence?: number;
     /** The decoder's readings, `text` first (decoding.candidates); no decoding without. */
     candidates?: { text: string; probability: number }[];
+    /** The decoder's unsure plate positions (decoding.positions), with character_scores. */
+    positions?: { index: number; options: { char: string; probability: number }[] }[];
   } = {},
 ) {
   const base = `live/${sessionId}/tracks/${key}`;
@@ -111,23 +113,32 @@ export async function writeTrack(
           raw_text: text,
           normalized_text: text,
           ocr_score: null,
-          character_scores: null,
+          character_scores: options.positions
+            ? [...text].map(
+                (char, index) =>
+                  options
+                    .positions!.find((p) => p.index === index)
+                    ?.options.find((o) => o.char === char)?.probability ?? 0.99,
+              )
+            : null,
           input_storage_keys: detections.map((d) => d.crop_storage_key),
           frame_weights: null,
-          decoding: options.candidates
-            ? {
-                decoder: 'beam_filter',
-                beam_width: 8,
-                use_tta: false,
-                plate_text: text,
-                greedy_text: text,
-                format_valid: true,
-                greedy_symbol_confidence: 0.9,
-                beam_log_score: -0.5,
-                beam_confidence_proxy: 0.93,
-                candidates: options.candidates,
-              }
-            : null,
+          decoding:
+            options.candidates || options.positions
+              ? {
+                  decoder: 'beam_filter',
+                  beam_width: 8,
+                  use_tta: false,
+                  plate_text: text,
+                  greedy_text: text,
+                  format_valid: true,
+                  greedy_symbol_confidence: 0.9,
+                  beam_log_score: -0.5,
+                  beam_confidence_proxy: 0.93,
+                  candidates: options.candidates ?? [],
+                  ...(options.positions ? { positions: options.positions } : {}),
+                }
+              : null,
           latency_ms: 5,
         },
       ],

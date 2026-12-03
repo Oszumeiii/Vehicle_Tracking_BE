@@ -17,6 +17,7 @@ import { AuthGuard } from '../auth/auth.guard';
 import { AuditLog } from '../audit/audit';
 import { plateQuery, plateTwins } from './plate-match';
 import { Change, changesBetween, LOOKALIKE_PAIRS, readingVariants, validPlate } from './lookalikes';
+import { positionCandidates, UnsurePosition, validPositions } from './position-candidates';
 
 type Row = Record<string, any>;
 
@@ -82,6 +83,51 @@ class SimilarVariantResponse extends SimilarSeenResponse {
   rank!: number | null;
 }
 
+class PositionOptionResponse {
+  @ApiProperty({ description: 'A character the model may have read there.' }) char!: string;
+  @ApiProperty({ minimum: 0, maximum: 1 }) probability!: number;
+}
+
+class UnsurePositionResponse {
+  @ApiProperty({ type: 'integer', description: 'Place of the character in the read (0 = first).' })
+  index!: number;
+  @ApiProperty({
+    type: [PositionOptionResponse],
+    description: 'Its most likely characters (up to 3), best first; the read one is among them.',
+  })
+  options!: PositionOptionResponse[];
+}
+
+class ReadingPositionsResponse {
+  @ApiProperty({ description: "The read's plate as the model read it (the candidates' base)." })
+  plate!: string;
+  @ApiProperty({
+    type: 'array',
+    items: { type: 'number', minimum: 0, maximum: 1 },
+    nullable: true,
+    description: 'How likely each character of the plate is, in order.',
+  })
+  scores!: number[] | null;
+  @ApiProperty({
+    type: [UnsurePositionResponse],
+    description:
+      'Characters under 90 % (the 3 least sure at most), in plate order; [] when all are sure.',
+  })
+  positions!: UnsurePositionResponse[];
+}
+
+class CandidateResponse extends SimilarSeenResponse {
+  @ApiProperty({ description: 'A plate the read could be.' }) plate!: string;
+  @ApiProperty({
+    minimum: 0,
+    maximum: 1,
+    description: "Product of its characters' probabilities (both Brazilian formats combined).",
+  })
+  probability!: number;
+  @ApiProperty({ type: [LookalikeChangeResponse], description: 'The characters it changes.' })
+  changes!: LookalikeChangeResponse[];
+}
+
 class LookalikePairResponse {
   @ApiProperty({ description: 'Two characters, sorted ("68" is 6 and 8).' }) pair!: string;
   @ApiProperty({ type: 'integer', description: '1 = confused most.' }) rank!: number;
@@ -112,6 +158,24 @@ class SimilarResponse {
   spellings!: string[];
   @ApiProperty({ type: [LookalikePairResponse], description: 'The look-alike pairs used.' })
   pairs!: LookalikePairResponse[];
+  @ApiProperty({
+    type: ReadingPositionsResponse,
+    nullable: true,
+    description:
+      'With result_id: how sure the model was of each character of that read; null without result_id or for reads made before positions were scored.',
+  })
+  reading!: ReadingPositionsResponse | null;
+  @ApiProperty({
+    type: [CandidateResponse],
+    description:
+      "With result_id: the plates the read could be, every combination of its unsure characters' options, most likely first; one or two unsure characters list them all, three the 10 most likely of 27.",
+  })
+  candidates!: CandidateResponse[];
+  @ApiProperty({
+    type: 'integer',
+    description: 'Combinations before the top 10 of three unsure characters.',
+  })
+  candidate_total!: number;
 }
 
 @ApiTags('Results and review')
@@ -156,6 +220,10 @@ export class SimilarController {
     checkDates(q.captured_from, q.captured_to);
     const plate = plateQuery(raw);
     const model = q.result_id ? await this.modelReadings(req.user, q.result_id, plate) : [];
+    const reading = q.result_id ? await this.readingPositions(req.user, q.result_id) : null;
+    const listed = reading
+      ? positionCandidates(reading.plate, reading.positions)
+      : { candidates: [], total: 0 };
     const sameAs = (a: string, b: string) => plateTwins(a).includes(b);
     const readings = [
       ...model.map((reading) => ({
@@ -176,7 +244,11 @@ export class SimilarController {
     const spellings = [
       ...new Set([plate, ...readings.map((reading) => reading.plate)].flatMap(plateTwins)),
     ];
-    const values: unknown[] = [req.user.role === 'admin', req.user.id, spellings];
+    // Candidates are looked up too, but stay out of `spellings` (live reads are matched on those).
+    const lookup = [
+      ...new Set([...spellings, ...listed.candidates.flatMap((c) => plateTwins(c.plate))]),
+    ];
+    const values: unknown[] = [req.user.role === 'admin', req.user.id, lookup];
     const clauses = [
       JOB_OWNER,
       "a.review_status NOT IN ('rejected','unreadable')",
@@ -252,6 +324,35 @@ export class SimilarController {
       })),
       spellings,
       pairs: LOOKALIKE_PAIRS,
+      reading,
+      candidates: listed.candidates.map((candidate) => ({
+        ...candidate,
+        ...seen(candidate.plate),
+      })),
+      candidate_total: listed.total,
+    };
+  }
+
+  /**
+   * How sure the model was of each character of a read, and its unsure ones (decoding.positions
+   * of its joint prediction); null for reads made before positions were scored.
+   */
+  private async readingPositions(actor: Actor, resultId: string) {
+    const { rows } = await this.db.query(
+      `SELECT p.raw_text, p.character_scores, p.decoding->'positions' AS positions
+        FROM ocr_predictions p JOIN plate_appearances a ON a.id=p.appearance_id
+        JOIN ${JOB_SOURCES} ON j.id=a.job_id
+      WHERE p.appearance_id=$3 AND ${JOB_OWNER} AND p.decoding ? 'positions'
+      ORDER BY (p.variant='joint') DESC, p.id LIMIT 1`,
+      [actor.role === 'admin', actor.id, resultId],
+    );
+    const row = rows[0];
+    if (!row?.raw_text || !validPositions(row.positions, row.raw_text)) return null;
+    const scores = Array.isArray(row.character_scores) ? (row.character_scores as number[]) : null;
+    return {
+      plate: row.raw_text as string,
+      scores: scores?.length === row.raw_text.length ? scores : null,
+      positions: row.positions as UnsurePosition[],
     };
   }
 

@@ -128,7 +128,7 @@ class SVTRRecognizer:
         return {
             "raw_text": decoding["plate_text"],
             "ocr_score": None,
-            "character_scores": None,
+            "character_scores": decoding.pop("character_scores"),
             "frame_weights": normalized_weights,
             "decoding": decoding,
         }

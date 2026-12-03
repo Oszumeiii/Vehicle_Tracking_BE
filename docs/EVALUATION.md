@@ -841,3 +841,24 @@ node scripts/eval_candidates.mjs --confusions data/evaluation/icpr/validation/re
 - **Ví dụ thật** trên camera "Sáng 21/11 – San Telmo 09:00 (10 phút)":
   - Model đọc `MIL3B15`. Danh sách là `MTL3B15` (I→T), **`HIL3B15`** (M→H), `MIL3D15`, `MIL3R15`, `MIL1B15`, `MIL3B35`. Ảnh cho thấy biển thật là `HIL3B15`, đứng thứ 2.
   - Model đọc `SNI3C43` nhưng có cân nhắc `SNI3C41` (46%). Cách này đứng đầu danh sách, và ảnh cho thấy biển thật nhiều khả năng là `SNI3C41`.
+
+## Ứng viên biển mờ: tối đa 3 ký tự chưa chắc (03/12/2026)
+
+- **Cách làm:**
+  - Model đọc xong thì căn từng ký tự của biển đã chọn với các khung CTC phát ra nó (Viterbi).
+  - Lấy trung bình xác suất ở các khung đó, bỏ blank, chỉ giữ ký tự hợp với vị trí (`LLLDADD`).
+  - Ký tự dưới 90% là "chưa chắc". Tối đa 3 ký tự kém chắc nhất được giữ 3 lựa chọn. Ứng viên là mọi tổ hợp các lựa chọn đó: 1–2 ký tự thì lấy hết (3 hoặc 9), 3 ký tự thì lấy 10 trong 27.
+- **Đo:** 1000 track đầu của ICPR test (ảnh độ phân giải thấp, có nhãn), model SE-ResNet34-C, `beam_filter`.
+
+| Số ký tự chưa chắc | Track | Đọc đúng ngay | Biển đúng có trong danh sách ứng viên |
+|---|---|---|---|
+| 0 | 503 | 96,4% | 96,4% |
+| 1 | 223 | 62,8% | **87,0%** |
+| 2 | 106 | 25,5% | **79,2%** |
+| 3 | 168 | 6,0% | **25,6%** (chỉ 10 trong 27) |
+| Tất cả | 1000 | **66,2%** | **80,6%** |
+
+- **Nhận xét:**
+  - Danh sách ứng viên chứa biển đúng thêm 14,4 điểm so với chỉ lấy cách đọc của model.
+  - Có 11,8% track có hơn 3 ký tự chưa chắc, nằm ngoài giới hạn 3 ký tự.
+  - Với 3 ký tự chưa chắc, biển thường mờ đến mức 3 lựa chọn mỗi ký tự không đủ.

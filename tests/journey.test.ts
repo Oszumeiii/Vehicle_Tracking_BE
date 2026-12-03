@@ -30,6 +30,7 @@ import {
   plateTwins,
   withMatchReason,
 } from '../src/results/plate-match';
+import { positionCandidates, validPositions } from '../src/results/position-candidates';
 import { seedUser, startTestDatabase, TestDatabase } from './helpers';
 import { livePipelines, writeTrack } from './live-fixtures';
 
@@ -120,6 +121,7 @@ async function track(
   text: string,
   at: string,
   candidates?: { text: string; probability: number }[],
+  positions?: { index: number; options: { char: string; probability: number }[] }[],
 ) {
   const from = new Date(at);
   await writeTrack(dataDir, live.id, key, {
@@ -127,6 +129,7 @@ async function track(
     capturedFrom: from.toISOString(),
     capturedTo: new Date(from.getTime() + 4000).toISOString(),
     candidates,
+    positions,
   });
   return ingestTrack(db(), workerOptions(), live, key);
 }
@@ -795,6 +798,145 @@ test('other readings: one character the models confuse most, valid plates, twins
   assert.deepEqual(changesBetween('MIL3B15', 'MIL3115'), [
     { index: 4, from: 'B', to: '1', rank: null, mercosul: true },
   ]);
+});
+
+const option = (char: string, probability: number) => ({ char, probability });
+
+test('position candidates: every combination of 1-2 unsure characters, the top 10 of 3', () => {
+  assert.deepEqual(positionCandidates('QMK2F46', []), { candidates: [], total: 0 });
+  const one = positionCandidates('QMK2F46', [
+    { index: 6, options: [option('6', 0.45), option('8', 0.35), option('5', 0.2)] },
+  ]);
+  assert.equal(one.total, 3);
+  assert.deepEqual(
+    one.candidates.map((c) => `${c.plate}:${c.probability}`),
+    ['QMK2F46:0.45', 'QMK2F48:0.35', 'QMK2F45:0.2'],
+  );
+  assert.deepEqual(one.candidates[1].changes, [
+    { index: 6, from: '6', to: '8', rank: 1, mercosul: false },
+  ]);
+  const two = positionCandidates('QMK2F46', [
+    { index: 1, options: [option('M', 0.5), option('H', 0.3), option('N', 0.2)] },
+    { index: 6, options: [option('6', 0.45), option('8', 0.35), option('5', 0.2)] },
+  ]);
+  assert.equal(two.total, 9);
+  assert.equal(two.candidates.length, 9);
+  const three = positionCandidates('QMK2F46', [
+    { index: 0, options: [option('Q', 0.6), option('O', 0.25), option('U', 0.15)] },
+    { index: 1, options: [option('M', 0.5), option('H', 0.3), option('N', 0.2)] },
+    { index: 6, options: [option('6', 0.45), option('8', 0.35), option('5', 0.2)] },
+  ]);
+  assert.equal(three.total, 27);
+  assert.deepEqual(
+    three.candidates.map((c) => `${c.plate}:${c.probability}`),
+    [
+      'QMK2F46:0.135',
+      'QMK2F48:0.105',
+      'QHK2F46:0.081',
+      'QHK2F48:0.063',
+      'QMK2F45:0.06',
+      'OMK2F46:0.0563',
+      'QNK2F46:0.054',
+      'OMK2F48:0.0438',
+      'QNK2F48:0.042',
+      'QHK2F45:0.036',
+    ],
+  );
+  // The fifth character in both Brazilian formats (2 = C) is one vehicle: their shares add up.
+  const twins = positionCandidates('ABC1234', [
+    { index: 4, options: [option('2', 0.5), option('C', 0.3), option('7', 0.2)] },
+  ]);
+  assert.deepEqual(
+    twins.candidates.map((c) => `${c.plate}:${c.probability}`),
+    ['ABC1234:0.8', 'ABC1734:0.2'],
+  );
+});
+
+test('decoding positions must fit the read: at most 3, in order, the read character among 1-3 options', () => {
+  const ok = [{ index: 6, options: [option('4', 0.73), option('6', 0.27)] }];
+  assert.equal(validPositions(ok, 'ABC1234'), true);
+  assert.equal(validPositions([], 'ABC1234'), true);
+  for (const bad of [
+    null,
+    [{ index: 6, options: [option('6', 0.9)] }], // the read 4 is missing
+    [{ index: 7, options: [option('4', 1)] }],
+    [
+      { index: 3, options: [option('1', 1)] },
+      { index: 2, options: [option('C', 1)] },
+    ],
+    [1, 2, 3, 4].map((index) => ({ index, options: [option('ABC1234'[index], 1)] })),
+    [
+      {
+        index: 6,
+        options: [option('4', 0.5), option('6', 0.3), option('8', 0.1), option('9', 0.1)],
+      },
+    ],
+    [{ index: 6, options: [option('4', 0.8), option('6', 0.8)] }],
+    [{ index: 6, options: [option('4', 1), option('4', 0)] }],
+    [{ index: 6, options: [{ char: '4', probability: 1, extra: 1 }] }],
+  ])
+    assert.equal(validPositions(bad, 'ABC1234'), false, JSON.stringify(bad));
+});
+
+test('a blurry read lists the plates it could be, each with where it was seen', async () => {
+  const gate = await camera('blurry A', PLACES.atlantica);
+  const a = await session(gate.id);
+  const unsure = [
+    { index: 0, options: [option('Q', 0.6), option('O', 0.25), option('U', 0.15)] },
+    { index: 1, options: [option('M', 0.5), option('H', 0.3), option('N', 0.2)] },
+    { index: 6, options: [option('6', 0.45), option('8', 0.35), option('5', 0.2)] },
+  ];
+  const blurry = await track(
+    a,
+    'e000-t000001',
+    'QMK2F46',
+    '2026-06-02T08:00:00Z',
+    undefined,
+    unsure,
+  );
+  await track(a, 'e000-t000002', 'QHK2F48', '2026-06-02T08:05:00Z');
+  const clear = await track(a, 'e000-t000003', 'RTX9C31', '2026-06-02T08:06:00Z', undefined, []);
+  const old = await track(a, 'e000-t000004', 'RTX9C32', '2026-06-02T08:07:00Z');
+  const resultOf = async (job: string) =>
+    (await db().query('SELECT id FROM plate_appearances WHERE job_id=$1', [job])).rows[0].id;
+  const read = async (plate: string, job: string, role: keyof typeof users = 'owner') =>
+    (
+      await api
+        .get(`/api/v2/plates/${plate}/similar`)
+        .query({ stream_source_id: gate.id, result_id: await resultOf(job) })
+        .set(as(role))
+        .expect(200)
+    ).body;
+
+  const body = await read('QMK2F46', blurry);
+  assert.equal(body.reading.plate, 'QMK2F46');
+  assert.deepEqual(body.reading.positions, unsure);
+  assert.deepEqual(body.reading.scores, [0.6, 0.5, 0.99, 0.99, 0.99, 0.99, 0.45]);
+  assert.equal(body.candidate_total, 27);
+  assert.equal(body.candidates.length, 10);
+  assert.deepEqual(
+    body.candidates.slice(0, 4).map((c: any) => `${c.plate}:${c.reads}`),
+    ['QMK2F46:1', 'QMK2F48:0', 'QHK2F46:0', 'QHK2F48:1'],
+  );
+  assert.equal(body.candidates[3].last_seen, '2026-06-02T08:05:00.000Z');
+  assert.ok(body.candidates[3].primary_detection_id);
+  assert.deepEqual(body.candidates[3].changes, [
+    { index: 1, from: 'M', to: 'H', rank: 3, mercosul: false },
+    { index: 6, from: '6', to: '8', rank: 1, mercosul: false },
+  ]);
+  assert.ok(!body.spellings.includes('QHK2F48'), 'candidates do not join the live spellings');
+  // A sure read has no candidates; a read from before positions has no reading.
+  const sure = await read('RTX9C31', clear);
+  assert.deepEqual(sure.reading.positions, []);
+  assert.deepEqual(sure.candidates, []);
+  assert.equal(sure.candidate_total, 0);
+  const before = await read('RTX9C32', old);
+  assert.equal(before.reading, null);
+  assert.deepEqual(before.candidates, []);
+  // Someone who may not see the read gets neither.
+  const stranger = await read('QMK2F46', blurry, 'stranger');
+  assert.equal(stranger.reading, null);
+  assert.deepEqual(stranger.candidates, []);
 });
 
 test('other readings of a plate: the model alternatives, then look-alikes, seen in one camera or video', async () => {
