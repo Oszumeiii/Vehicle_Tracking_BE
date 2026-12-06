@@ -480,7 +480,7 @@ Tổng cộng 20/280 mẫu có nhãn, đều thuộc nhóm crop lớn nhất và
 
 - 8 biển trong ảnh chụp màn hình user gửi (camera "BC – Pau da Viola", phiên 16:24 UTC; một track là đèn hậu, một biển quá mờ để gán nhãn): phiên đó còn đọc nguyên crop có viền 15% vì API chạy từ trước khi #79 được merge, nên chỉ đúng 2/6. Cắt sát + xoay thẳng: SVTRv2 5/6, SE-ResNet34-C 5/6.
 - **Ghi nhận:** trên footage này SE-ResNet34-C cũ vẫn tốt hơn SVTRv2 rõ rệt (44 so với 29 biển đúng). Pipeline `pbl6-resnet34c-joint5-v2` được thêm để chọn theo camera; pipeline mặc định chưa đổi.
-- **Giới hạn:** nhãn do Claude đọc từ crop, chưa phải nhãn người; một khung cảnh, ban ngày. Cách đo góc dựa vào nền biển sáng chữ tối, nên chưa kiểm tra trên biển nền tối hoặc biển bị lóa.
+- **Giới hạn:** nhãn do Claude đọc từ crop (nhãn người ngày 06/12/2026 ở mục "Nhãn người cho hai bộ camera thật"); một khung cảnh, ban ngày. Cách đo góc dựa vào nền biển sáng chữ tối, nên chưa kiểm tra trên biển nền tối hoặc biển bị lóa.
 
 ## Xe bị sót trên camera Balneário Camboriú (21/11/2026)
 
@@ -559,6 +559,7 @@ Tổng cộng 20/280 mẫu có nhãn, đều thuộc nhóm crop lớn nhất và
 **Quyết định của nhóm (23/11/2026):** giữ SVTRv2 làm mặc định. Người dùng chọn model theo camera, hoặc ngay cạnh nút "Bật phiên" (FE #31).
 
 - **Giới hạn:** nhãn do Claude đọc từ crop, một khung cảnh ban ngày. Cần nhãn người trước khi đưa con số vào báo cáo chính thức.
+- **Nhãn người (06/12/2026):** đã có, xem mục "Nhãn người cho hai bộ camera thật". Trên 52 track còn ảnh, SE-ResNet34-C đúng 42 và SVTRv2 đúng 27.
 - **Dữ liệu và script:** `data/evaluation/ocr_padding/svtr_why.py` và `svtr_why.json` (không commit).
 
 ## Bỏ khung khi chạy hai camera (24/11/2026)
@@ -862,3 +863,66 @@ node scripts/eval_candidates.mjs --confusions data/evaluation/icpr/validation/re
   - Danh sách ứng viên chứa biển đúng thêm 14,4 điểm so với chỉ lấy cách đọc của model.
   - Có 11,8% track có hơn 3 ký tự chưa chắc, nằm ngoài giới hạn 3 ký tự.
   - Với 3 ký tự chưa chắc, biển thường mờ đến mức 3 lựa chọn mỗi ký tự không đủ.
+
+## Nhãn người cho hai bộ camera thật (06/12/2026)
+
+- **Câu hỏi:** các so sánh SVTRv2 và SE-ResNet34-C trên camera Balneário Camboriú (bộ 55 track ở mục "Biển nghiêng", bộ 88 track ở `docs/REVIEW_2026-11.md` mục 5) dùng nhãn do Claude đọc. Với nhãn người, kết luận có còn đúng không?
+- **Ảnh dùng để gán:** job gốc của cả hai bộ đã bị xoá khỏi database, nên trang "Gán nhãn" trong ứng dụng không mở được.
+  - **Bộ 88:** ảnh cắt còn trong `data/evaluation/review_2026-11/b3/data`.
+  - **Bộ 55:** ảnh gốc đã bị xoá cả trên máy lẫn trên bucket. 52 track được cắt lại từ các trang ảnh ghép đã dùng để gán ngày 21/11, mỗi track vẫn đủ 5 ảnh. 3 track còn lại không còn ảnh nào.
+- **Cách gán:**
+  - Một thành viên nhóm gán trên một trang chạy trên máy. Mỗi track hiện 5 ảnh. Chữ máy đọc và nhãn của Claude đều được ẩn.
+  - Ba lựa chọn giống `docs/LABELLING.md`: Lưu, Không đọc được, Bỏ qua.
+  - **Bộ 88 gán 2 lượt.** Lượt 2 đọc lại mù 34 track mà nhãn người khác nhãn Claude. Chọn theo chỗ hai người đọc khác nhau, không theo chữ máy đọc, để việc sửa nhãn không kéo kết quả về phía model. Lượt 2 đổi 24/34 nhãn.
+  - **Bộ 52 gán 1 lượt.**
+- **Cách chấm:**
+  - Nhãn người được đọc theo vị trí như `docs/LABELLING.md`: vị trí 1–3 là chữ, vị trí 4, 6 và 7 là số, nên O/0, I/1, S/5, B/8, Z/2, G/6 được chuyển theo vị trí. Quy tắc này chỉ đổi 2 nhãn.
+  - O=Q và I=J được coi là như nhau. Track "không đọc được" không tính.
+  - Chữ máy đọc là đúng các lần chạy đã ghi trong hai mục cũ (cắt sát + chỉnh nghiêng, ghép 5 khung, `beam_filter`), không chạy lại.
+
+**Bộ 88 track (bộ kiểm tra độc lập):** 79 track đọc được, 9 không đọc được.
+
+| Model | Ảnh đưa vào | Đúng cả biển (79) | Tỷ lệ ký tự sai | Đạt ngưỡng 0,85: đúng / số track |
+|---|---|---|---|---|
+| SVTRv2 | cắt sát + chỉnh nghiêng (đang dùng) | 47 (59%) | 9,9% | 45 / 70 |
+| SVTRv2 | cắt sát, không chỉnh nghiêng | 33 (42%) | 16,1% | 32 / 57 |
+| SVTRv2 | nguyên crop có đệm (trước #79) | 35 (44%) | 27,1% | 35 / 51 |
+| **SE-ResNet34-C** | **cắt sát + chỉnh nghiêng** | **56 (71%)** | **6,0%** | **55 / 76** |
+| SE-ResNet34-C | cắt sát, không chỉnh nghiêng | 45 (57%) | 9,4% | 44 / 69 |
+| SE-ResNet34-C | nguyên crop có đệm | 38 (48%) | 23,1% | 35 / 49 |
+
+- **Phân biệt Q/O và J/I:** SE-ResNet34-C đúng 53/79 (67%), SVTRv2 đúng 45/79 (57%).
+- **Theo nguồn** (đúng / số track, SE-ResNet34-C so với SVTRv2):
+  - Pau da Viola: 21/26 so với 13/26;
+  - Demo: 16/22 so với 16/22;
+  - Dom Cordoni (upload 2 giờ): 11/17 so với 11/17;
+  - Santelmo: 8/14 so với 7/14.
+- **Nhãn người và nhãn Claude giống nhau ở 63/79 track.** Trên 63 track này, SE-ResNet34-C đúng 54 (86%) và SVTRv2 đúng 46 (73%).
+
+**Bộ 55 track (còn 52 track có ảnh):** cả 52 đều đọc được.
+
+| Model | Đúng cả biển (52) | Tỷ lệ ký tự sai | Đạt ngưỡng 0,85: đúng / số track |
+|---|---|---|---|
+| SVTRv2 | 27 (52%) | 11,5% | 25 / 43 |
+| **SE-ResNet34-C** | **42 (81%)** | **4,1%** | **42 / 51** |
+
+- **Theo camera:** Pau da Viola 27/33 so với 15/33; San Telmo 15/19 so với 12/19.
+- **Nhãn người và nhãn Claude giống nhau ở 41/52 track.** Trên 41 track này: SE-ResNet34-C 38 (93%), SVTRv2 24 (59%).
+- Chữ máy đọc của bộ này được lưu sau khi đã gộp O=Q và I=J, nên không tính được bảng phân biệt Q/O và J/I.
+
+**Kết luận:**
+- Với nhãn người, SE-ResNet34-C vẫn đọc đúng nhiều hơn SVTRv2 ở cả hai bộ: hơn 12 điểm trên bộ 88, hơn 29 điểm trên bộ 52. Model này không kém ở nguồn nào.
+- Cắt sát và chỉnh nghiêng (#79, #81) vẫn có tác dụng trên bộ 88, là bộ không dùng để chỉnh hai bước này: SVTRv2 từ 42% lên 59%, SE-ResNet34-C từ 57% lên 71%.
+- Số đúng với nhãn người thấp hơn với nhãn Claude (bộ 88: 71% so với 77% và 59% so với 66%), nhưng thứ tự hai model không đổi.
+- **Số nên đưa vào báo cáo:**
+  - số chính: bộ 88 trên các track mà hai người đọc độc lập ra cùng biển (86% so với 73%), theo đúng quy tắc của `docs/LABELLING.md`;
+  - số tham khảo: toàn bộ 79 track theo nhãn người (71% so với 59%).
+  - Bộ 55 đã được dùng để chỉnh cách cắt ảnh và chỉnh nghiêng, nên chỉ là số phụ.
+
+**Giới hạn:**
+- **Một người gán.** Người đọc thứ hai là Claude, không phải người.
+- **Nhãn của chính người gán chưa ổn định.** Khi đọc lại 34 track khó, người gán đổi 24 nhãn.
+- **Phạm vi hẹp:** chỉ ban ngày, các camera trên cùng tuyến Av. Atlântica.
+- **Dữ liệu:**
+  - nhãn: `docs/validation/human-labels-2026-12.csv`, gồm nhãn người lượt cuối, nhãn lượt 1 với các track được xem lại, nhãn Claude và chữ hai model đọc;
+  - trang gán, script chấm và ảnh: `data/evaluation/review_2026-11/b3/human/` và `data/evaluation/ocr_padding/human/` (không commit).
