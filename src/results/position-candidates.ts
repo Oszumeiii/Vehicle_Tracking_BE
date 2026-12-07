@@ -68,9 +68,12 @@ export function validPositions(positions: unknown, text: string): positions is U
 
 /**
  * The plates a read could be: every combination of its unsure positions' options, the other
- * characters as read, most likely first (probability: the product of the options'). One or two
- * unsure positions list them all (at most 9); three list the TOP_CANDIDATES most likely of 27.
- * A plate in both Brazilian formats is one vehicle: the two combine. `total` counts them all.
+ * characters as read (probability: the product of the options'). The read plate comes first,
+ * then the others most likely first. The read is what the decoder chose over all five frames,
+ * so it stays first even when one character's own scores favour another option. One or two
+ * unsure positions list them all (at most 9); three list the read and the most likely others,
+ * TOP_CANDIDATES of 27. A plate in both Brazilian formats is one vehicle: the two combine, and
+ * the read keeps the form it was read in. `total` counts them all.
  */
 export function positionCandidates(text: string, positions: UnsurePosition[]) {
   const reading = normalizePlate(text);
@@ -96,8 +99,15 @@ export function positionCandidates(text: string, positions: UnsurePosition[]) {
       same.probability += combo.probability;
     }
   }
+  const read = vehicles.get(plateMercosul(reading));
+  if (read) read.plate = reading;
   const ranked = [...vehicles.values()]
-    .sort((a, b) => b.probability - a.probability || a.plate.localeCompare(b.plate))
+    .sort(
+      (a, b) =>
+        Number(b === read) - Number(a === read) ||
+        b.probability - a.probability ||
+        a.plate.localeCompare(b.plate),
+    )
     .map((combo) => ({
       plate: combo.plate,
       probability: Math.round(combo.probability * 10000) / 10000,

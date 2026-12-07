@@ -802,7 +802,7 @@ test('other readings: one character the models confuse most, valid plates, twins
 
 const option = (char: string, probability: number) => ({ char, probability });
 
-test('position candidates: every combination of 1-2 unsure characters, the top 10 of 3', () => {
+test('position candidates: the read first, every combination of 1-2 unsure characters, the top 10 of 3', () => {
   assert.deepEqual(positionCandidates('QMK2F46', []), { candidates: [], total: 0 });
   const one = positionCandidates('QMK2F46', [
     { index: 6, options: [option('6', 0.45), option('8', 0.35), option('5', 0.2)] },
@@ -849,6 +849,24 @@ test('position candidates: every combination of 1-2 unsure characters, the top 1
   assert.deepEqual(
     twins.candidates.map((c) => `${c.plate}:${c.probability}`),
     ['ABC1234:0.8', 'ABC1734:0.2'],
+  );
+  // The read stays first, in the form it was read, even when a character's own scores favour
+  // another option (the decoder chose it over all five frames).
+  const doubted = positionCandidates('TPS6F35', [
+    { index: 1, options: [option('P', 0.41), option('B', 0.31), option('A', 0.09)] },
+    { index: 6, options: [option('3', 0.43), option('5', 0.27), option('1', 0.18)] },
+  ]);
+  assert.deepEqual(
+    doubted.candidates.slice(0, 3).map((c) => `${c.plate}:${c.probability}`),
+    ['TPS6F35:0.1107', 'TPS6F33:0.1763', 'TBS6F33:0.1333'],
+  );
+  assert.deepEqual(doubted.candidates[0].changes, []);
+  const twinRead = positionCandidates('ABC1C34', [
+    { index: 4, options: [option('2', 0.5), option('C', 0.3), option('7', 0.2)] },
+  ]);
+  assert.deepEqual(
+    twinRead.candidates.map((c) => c.plate),
+    ['ABC1C34', 'ABC1734'],
   );
 });
 
