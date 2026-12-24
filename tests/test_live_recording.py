@@ -160,9 +160,17 @@ def test_a_clip_of_a_long_upload_reads_only_the_keyframes_around_it(tmp_path):
     assert clip["first_seen_offset"] == pytest.approx(3.0, abs=.05)
 
 
-def test_any_demo_track_can_be_cut_on_demand_from_the_command_line(tmp_path, capsys):
+def test_sparse_upload_keeps_the_preceding_keyframe_outside_the_scan_window(tmp_path):
+    video = h264(tmp_path / "sparse.mp4", 610, gop=300, fps=1)
+    entry = file_entry(video, 610., around=(560., 563.))
+    _, start, _, offset = plan([entry], 560., 563.)
+    assert start == 300. and offset == 260.
+
+
+def test_any_demo_track_can_be_cut_on_demand_from_the_command_line(tmp_path, capsys, monkeypatch):
     from app.live.clips import main
-    video = h264(tmp_path / "demo.mp4", 20)
+    monkeypatch.chdir(tmp_path)
+    video = h264(Path("operator's demo.mp4"), 20)
     out = tmp_path / "cache" / "job.mp4"
     out.parent.mkdir()
     # Third pass of the loop: PTS 51-52 plays file time 11-12 s; padded 9-14 s, starting at keyframe 8 s.
