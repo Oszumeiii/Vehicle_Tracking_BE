@@ -87,7 +87,13 @@ def cut(entries, start, end, out, clock="pts", ffmpeg=None, timeout=60):
     first_start = _seconds(segments[0][lo])
     lines = []
     for i, segment in enumerate(segments):
-        lines.append(f"file '{(Path(segment['dir']) / segment['file']).as_posix()}'")
+        # ffconcat resolves filenames relative to the temporary list, and uses
+        # single quotes for literals. An apostrophe must be escaped outside them.
+        filename = (Path(segment["dir"]) / segment["file"]).resolve().as_posix()
+        if "\n" in filename or "\r" in filename:
+            raise ValueError("A recording path cannot contain a line break in an ffconcat list")
+        quoted = filename.replace("'", r"'\''")
+        lines.append(f"file '{quoted}'")
         base = float(segment.get("first_ts", 0.))
         if i == 0:
             lines.append(f"inpoint {base + ss:.3f}")
@@ -110,7 +116,11 @@ def cut(entries, start, end, out, clock="pts", ffmpeg=None, timeout=60):
 def keyframe_times(file, ffmpeg=None, timeout=30, start=None, seconds=None):
     """The file's own timestamps of its keyframes; decodes keyframes only. start/seconds limit the
     scan to that stretch of the file (an input seek, so only that part is read)."""
-    window = ([] if start is None else ["-ss", f"{start:.3f}"]) + ([] if seconds is None else ["-t", f"{seconds:.3f}"])
+    # Keep the keyframe used to seek, even when it precedes the scan window.
+    # Dropping it on sparse-GOP uploads could make plan() cut from time zero.
+    window = [] if start is None else ["-ss", f"{start:.3f}", "-noaccurate_seek"]
+    if seconds is not None:
+        window += ["-t", f"{seconds:.3f}"]
     result = subprocess.run([ffmpeg or ffmpeg_exe(), "-hide_banner", "-nostdin", "-skip_frame", "nokey",
                              "-copyts", *window, "-i", str(file), "-an", "-vf", "showinfo=checksum=0",
                              "-f", "null", "-"], capture_output=True, timeout=timeout)
