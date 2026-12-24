@@ -894,9 +894,10 @@ node scripts/eval_candidates.mjs --confusions data/evaluation/icpr/validation/re
 - **Phân biệt Q/O và J/I:** SE-ResNet34-C đúng 53/79 (67%), SVTRv2 đúng 45/79 (57%).
 - **Theo nguồn** (đúng / số track, SE-ResNet34-C so với SVTRv2):
   - Pau da Viola: 21/26 so với 13/26;
-  - Demo: 16/22 so với 16/22;
-  - Dom Cordoni (upload 2 giờ): 11/17 so với 11/17;
+  - Dom Cordoni: 27/39 so với 27/39 (nguồn "Demo" 16/22 và nguồn "upload 2 giờ" 11/17, hai model bằng nhau ở cả hai);
   - Santelmo: 8/14 so với 7/14.
+- **"Demo" và "upload 2 giờ" là cùng một video** (kiểm lại 24/12/2026): ảnh cắt của cả 44 track khớp khung hình tương ứng trong video Dom Cordoni 2 giờ ngày 13/11 (độ giống thấp nhất 0,996; 44 track của hai camera kia cũng khớp video của chúng). Vậy bộ 88 có 3 camera, không phải 4. Không xe nào bị tính hai lần: không có cặp track nào của hai nguồn trùng thời điểm.
+- **Hai model khác nhau ở 11 track:** SE-ResNet34-C đúng riêng 10, SVTRv2 đúng riêng 1 (kiểm định McNemar chính xác, p = 0,012).
 - **Nhãn người và nhãn Claude giống nhau ở 63/79 track.** Trên 63 track này, SE-ResNet34-C đúng 54 (86%) và SVTRv2 đúng 46 (73%).
 
 **Bộ 55 track (còn 52 track có ảnh):** cả 52 đều đọc được.
@@ -910,13 +911,29 @@ node scripts/eval_candidates.mjs --confusions data/evaluation/icpr/validation/re
 - **Nhãn người và nhãn Claude giống nhau ở 41/52 track.** Trên 41 track này: SE-ResNet34-C 38 (93%), SVTRv2 24 (59%).
 - Chữ máy đọc của bộ này được lưu sau khi đã gộp O=Q và I=J, nên không tính được bảng phân biệt Q/O và J/I.
 
+**Bộ 103 xe Pizza Hot (gán ngày 26/11/2026, so hai model ngày 24/12/2026):**
+- **Dữ liệu:** 103 xe trong 10 đoạn 35 giây, rải đều trên video Pizza Hot 2 giờ (21/11, 11:00–13:00). Camera này không có trong bộ 88 và bộ 55. Nhóm gán bằng trang "Gán nhãn" của ứng dụng; 85 xe đọc được, 18 xe không đọc được.
+- **Hai lần chạy trên cùng video:** phiên camera phát lại dùng SE-ResNet34-C, job upload dùng SVTRv2. Hai snapshot chỉ khác phần OCR. Cả 103 xe khớp nhau ở đủ 5 khung hình, nên hai model đọc đúng cùng những ảnh đó.
+
+| Model | Đúng cả biển (85) | Tỷ lệ ký tự sai |
+|---|---|---|
+| SVTRv2 | 25 (29%) | 21,7% |
+| **SE-ResNet34-C** | **42 (49%)** | **11,6%** |
+
+- **SE-ResNet34-C đúng riêng 17 xe, SVTRv2 đúng riêng 0 xe** (p < 0,001).
+- **Theo độ rộng biển (SE-ResNet34-C):** từ 80 px 27/40 (68%), 60–80 px 13/38 (34%), 40–60 px 2/7. 72/85 xe sai không quá 1 ký tự.
+- **Tỷ lệ này thấp hơn bộ 88** vì hai lý do:
+  - bộ 103 lấy mọi xe trong 10 đoạn, kể cả biển nhỏ, còn bộ 88 bỏ trước các track mà Claude không đọc được;
+  - nhãn mới gán một lượt. 12 nhãn có dấu hiệu gán sai (sai định dạng biển, hoặc ảnh cho thấy máy đọc đúng) và chưa được xem lại. Bỏ 12 nhãn này thì SE-ResNet34-C đúng 42/73 (58%), SVTRv2 25/73 (34%). Con số này nghiêng về phía model, vì 12 nhãn được tìm ra trong các xe mà SE-ResNet34-C lệch với người.
+
 **Kết luận:**
-- Với nhãn người, SE-ResNet34-C vẫn đọc đúng nhiều hơn SVTRv2 ở cả hai bộ: hơn 12 điểm trên bộ 88, hơn 29 điểm trên bộ 52. Model này không kém ở nguồn nào.
+- Với nhãn người, SE-ResNet34-C đọc đúng nhiều hơn SVTRv2 ở cả ba bộ: hơn 12 điểm trên bộ 88, 29 điểm trên bộ 52, 20 điểm trên bộ 103. Model này không kém ở camera nào; riêng ở Dom Cordoni hai model bằng nhau.
 - Cắt sát và chỉnh nghiêng (#79, #81) vẫn có tác dụng trên bộ 88, là bộ không dùng để chỉnh hai bước này: SVTRv2 từ 42% lên 59%, SE-ResNet34-C từ 57% lên 71%.
 - Số đúng với nhãn người thấp hơn với nhãn Claude (bộ 88: 71% so với 77% và 59% so với 66%), nhưng thứ tự hai model không đổi.
 - **Số nên đưa vào báo cáo:**
   - số chính: bộ 88 trên các track mà hai người đọc độc lập ra cùng biển (86% so với 73%), theo đúng quy tắc của `docs/LABELLING.md`;
-  - số tham khảo: toàn bộ 79 track theo nhãn người (71% so với 59%).
+  - số tham khảo: toàn bộ 79 track theo nhãn người (71% so với 59%);
+  - khi nói về mọi xe đi qua camera, kể cả biển nhỏ: bộ 103 (49% so với 29%).
   - Bộ 55 đã được dùng để chỉnh cách cắt ảnh và chỉnh nghiêng, nên chỉ là số phụ.
 
 **Giới hạn:**
@@ -924,5 +941,5 @@ node scripts/eval_candidates.mjs --confusions data/evaluation/icpr/validation/re
 - **Nhãn của chính người gán chưa ổn định.** Khi đọc lại 34 track khó, người gán đổi 24 nhãn.
 - **Phạm vi hẹp:** chỉ ban ngày, các camera trên cùng tuyến Av. Atlântica.
 - **Dữ liệu:**
-  - nhãn: `docs/validation/human-labels-2026-12.csv`, gồm nhãn người lượt cuối, nhãn lượt 1 với các track được xem lại, nhãn Claude và chữ hai model đọc;
+  - nhãn: `docs/validation/human-labels-2026-12.csv`, gồm nhãn người lượt cuối, nhãn lượt 1 với các track được xem lại, nhãn Claude và chữ hai model đọc. Bộ 103 ghi track bằng giây trong video và không có nhãn Claude;
   - trang gán, script chấm và ảnh: `data/evaluation/review_2026-11/b3/human/` và `data/evaluation/ocr_padding/human/` (không commit).
