@@ -922,9 +922,9 @@ node scripts/eval_candidates.mjs --confusions data/evaluation/icpr/validation/re
 
 - **SE-ResNet34-C đúng riêng 17 xe, SVTRv2 đúng riêng 0 xe** (p < 0,001).
 - **Theo độ rộng biển (SE-ResNet34-C):** từ 80 px 27/40 (68%), 60–80 px 13/38 (34%), 40–60 px 2/7. 72/85 xe sai không quá 1 ký tự.
-- **Tỷ lệ này thấp hơn bộ 88** vì hai lý do:
-  - bộ 103 lấy mọi xe trong 10 đoạn, kể cả biển nhỏ, còn bộ 88 bỏ trước các track mà Claude không đọc được;
-  - nhãn mới gán một lượt. 12 nhãn có dấu hiệu gán sai (sai định dạng biển, hoặc ảnh cho thấy máy đọc đúng) và chưa được xem lại. Bỏ 12 nhãn này thì SE-ResNet34-C đúng 42/73 (58%), SVTRv2 25/73 (34%). Con số này nghiêng về phía model, vì 12 nhãn được tìm ra trong các xe mà SE-ResNet34-C lệch với người.
+- **Chưa dùng hai tỷ lệ này làm độ chính xác của hệ thống, vì nhãn còn nhiều lỗi.** Nhãn mới gán một lượt, chưa đọc lại. Ở 27/85 xe, hai model cùng đọc ra một biển nhưng khác nhãn; trên nhiều ảnh, biển đọc được bằng mắt đúng như model (ví dụ nhãn `PVA4H32`, ảnh là `PYA4H32`). 7 nhãn còn sai cả định dạng biển Brazil.
+- **Dùng được để so hai model:** cả hai bị chấm bằng cùng bộ nhãn, trên cùng ảnh.
+- **Việc cần làm:** gán lại mù cả 103 xe như đã làm với bộ 88, rồi tính lại bảng trên.
 
 **Kết luận:**
 - Với nhãn người, SE-ResNet34-C đọc đúng nhiều hơn SVTRv2 ở cả ba bộ: hơn 12 điểm trên bộ 88, 29 điểm trên bộ 52, 20 điểm trên bộ 103. Model này không kém ở camera nào; riêng ở Dom Cordoni hai model bằng nhau.
@@ -933,7 +933,7 @@ node scripts/eval_candidates.mjs --confusions data/evaluation/icpr/validation/re
 - **Số nên đưa vào báo cáo:**
   - số chính: bộ 88 trên các track mà hai người đọc độc lập ra cùng biển (86% so với 73%), theo đúng quy tắc của `docs/LABELLING.md`;
   - số tham khảo: toàn bộ 79 track theo nhãn người (71% so với 59%);
-  - khi nói về mọi xe đi qua camera, kể cả biển nhỏ: bộ 103 (49% so với 29%).
+  - bộ 103 chỉ dùng để nói SE-ResNet34-C tốt hơn SVTRv2 trên một camera thứ tư, chưa dùng tỷ lệ của nó cho tới khi gán lại.
   - Bộ 55 đã được dùng để chỉnh cách cắt ảnh và chỉnh nghiêng, nên chỉ là số phụ.
 
 **Giới hạn:**
