@@ -418,7 +418,7 @@ test('alerts reach the channels: signed webhooks with retries, Telegram photos, 
   hook.statuses.push(503); // the receiver is down once
 
   const urgent = await ingest(session, 'DLV1234');
-  const normal = await ingest(session, 'NRM1234');
+  await ingest(session, 'NRM1234');
   // The same car tracked again half a minute later: the app shows it, no second message.
   const again = await ingest(session, 'DLV1234', {
     capturedFrom: '2026-10-24T10:00:30.000Z',
